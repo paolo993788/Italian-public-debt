@@ -4,7 +4,7 @@ d77669aecf49caae8405cecf54553ef47348e645641e991de27cdb34c84817d6  eurostat/gov_1
 4fa8fefb01fc519cce3e9bf5f295b0f5001bab6e398c04ed4eed4e1605461c53  eurostat/gov_10dd_edpt1_geo-IT_sector-S13_unit-PC_GDP.json
 41aca20e1052e9ed366c44d883bf2df6f9734617a3cdfb065d9077f175115b89  eurostat/irt_lt_mcby_a_geo-AT+BE+DE+DK+EL+ES+FI+FR+IE+IT+NL+PT+SE.json
 2f80a2300166cb198af3d466167a9cd606d4d95aba6f68b328e8b440b3dc2a1e  eurostat/irt_lt_mcby_a_geo-IT+DE.json
-632ff0340406b14b999dd98cc58ddb9559e1ab4c000dcb6326681ebbb3730571  eurostat/nama_10_gdp_geo-AT+BE+DE+DK+EL+ES+FI+FR+IE+IT+NL+PT+SE_na_item-B1GQ_unit-CLV_PCH_PRE+CP_MEUR.json
+14e372cd9c9f85dce288074aebf3a9a64cd8adb4dddbb11f2a44aed916a35199  eurostat/nama_10_gdp_geo-AT+BE+DE+DK+EL+ES+FI+FR+IE+IT+NL+PT+SE_na_item-B1GQ_unit-CLV_PCH_PRE+CP_MNAC.json
 3dea9f08bd89188e57e21f42557a8699df86d2101dc6e36c2374d77049ee912a  eurostat/nama_10_gdp_geo-EU27_2020_na_item-B1GQ.json
 7af115653a699a25ad499cdc0306e31fd9bf986ed7057999728a65c270e659e8  eurostat/nama_10_gdp_geo-IT_na_item-B1GQ.json
 bacd0d83be00b655c74c0953f1e72c4cbd7fcd24a9625d03993786b660bdf6a0  imf/GGXWDG_NGDP_ITA.json
