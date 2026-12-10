@@ -38,7 +38,7 @@ In Visual Studio Code, install the *Python*, *Jupyter* and *C/C++* extensions, s
 | Name | Source | Content |
 | --- | --- | --- |
 | `gov_10dd_edpt1` | Eurostat | EDP gross debt (GD), net lending/borrowing (B9), interest (D41PAY), % of GDP, general government, from 1995 |
-| `nama_10_gdp` | Eurostat | GDP at current prices (CP_MEUR) and real growth (CLV_PCH_PRE) |
+| `nama_10_gdp` | Eurostat | GDP at current prices in national currency (CP_MNAC; for euro members the euro at the irrevocable conversion rate) and real growth (CLV_PCH_PRE). The euro series (CP_MEUR) is not used for growth: before 1999 it converts at market ECU rates, which adds exchange-rate movements to growth (Italy: +15.0% in 1996 instead of +5.8%) |
 | `gov_10a_main`, `gov_10a_exp` | Eurostat | Revenue and expenditure by ESA 2010 item and by COFOG function, % of GDP |
 | `irt_lt_mcby_a` | Eurostat | 10-year government bond yields (convergence criterion) |
 | Panel of 13 countries | Eurostat `gov_10dd_edpt1`, `nama_10_gdp`, `irt_lt_mcby_a` | AT, BE, DE, DK, EL, ES, FI, FR, IE, IT, NL, PT, SE (Greece is `EL` in Eurostat codes), 1995-2025 |
@@ -72,7 +72,7 @@ The README charts are drawn by `python -m public_debt.readme_figures` (official 
 
 ## Verification
 
-Run `python -m pytest tests/public_debt` (25 tests, about 10 seconds):
+Run `python -m pytest tests/public_debt` (28 tests, about 10 seconds):
 
 | Check | Tolerance |
 | --- | --- |
@@ -86,6 +86,7 @@ Run `python -m pytest tests/public_debt` (25 tests, about 10 seconds):
 | Fiscal reaction and VAR(1) recover known parameters from simulated data; an indicator variable absorbs an exceptional shift without biasing the debt response | 0.005-0.1 (sampling error) |
 | Growth decomposition is exact | $10^{-14}$ |
 | Eurostat JSON-stat and IMF parsers; offline assembly of the fiscal dataset from cached files | exact |
+| Nominal growth measured in national currency, not in euro converted at market rates before 1999 | relative $10^{-6}$ |
 | Within estimator equals the dummy-variable regression, with and without year effects; entity and year effects reproduce the fitted values | relative $10^{-9}$, absolute $10^{-10}$ |
 | Driscoll-Kraay (zero lags) and cluster-robust standard errors against direct formulas | relative $10^{-10}$ |
 | Debt limit: infinite for a reaction steeper than the stabilising line, undefined below it, equal to the root of the cubic case (brentq), lower with a debt-dependent rate | $10^{-6}$; exact |

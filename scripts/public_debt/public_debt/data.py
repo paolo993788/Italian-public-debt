@@ -139,8 +139,14 @@ def fiscal_dataset(geo="IT", refresh=False) -> pd.DataFrame:
     """Annual debt, balance, interest, growth and inflation for one country (fractions and decimals).
 
     Columns: debt, balance, interest, primary_balance (= balance + interest), real_growth,
-    nominal_growth, inflation (GDP deflator), nominal_gdp (EUR million), effective_rate
+    nominal_growth, inflation (GDP deflator), nominal_gdp (million units of national currency:
+    EUR for euro-area members, converted at the irrevocable rate before 1999), effective_rate
     (interest paid over the previous year's debt).
+
+    Nominal growth is computed in national currency (CP_MNAC). The euro series CP_MEUR converts
+    the former currencies at each year's ECU market rate before 1999, which adds exchange-rate
+    movements to growth: for Italy it shows nominal GDP up 15.0% in 1996 instead of 5.8%. The
+    euro series is used only where the national-currency series is missing.
     """
     edp = eurostat("gov_10dd_edpt1", refresh, geo=geo, unit="PC_GDP", sector="S13")
     gdp = eurostat("nama_10_gdp", refresh, geo=geo, na_item="B1GQ")
@@ -149,7 +155,7 @@ def fiscal_dataset(geo="IT", refresh=False) -> pd.DataFrame:
         "balance": _series(edp, na_item="B9") / 100,
         "interest": _series(edp, na_item="D41PAY") / 100,
     })
-    nominal = _series(gdp, unit="CP_MEUR")
+    nominal = _series(gdp, unit="CP_MNAC" if "CP_MNAC" in set(gdp["unit"]) else "CP_MEUR")
     real_growth = _series(gdp, unit="CLV_PCH_PRE") / 100
     out["nominal_gdp"] = nominal
     out["nominal_growth"] = nominal.pct_change()

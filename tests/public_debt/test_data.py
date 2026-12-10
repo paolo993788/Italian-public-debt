@@ -39,6 +39,22 @@ def test_fiscal_dataset_from_cached_files(tmp_path, monkeypatch):
     assert f.loc[2023, "effective_rate"] == pytest.approx(0.038 * (1 + gamma) / 1.40)
 
 
+def test_fiscal_dataset_measures_growth_in_national_currency(tmp_path, monkeypatch):
+    monkeypatch.setenv("PUBLIC_DEBT_DATA_DIR", str(tmp_path))
+    years = ["1995", "1996"]
+    edp = jsonstat(["unit", "sector", "na_item", "geo", "time"], [1, 1, 3, 1, 2],
+                   [["PC_GDP"], ["S13"], ["GD", "B9", "D41PAY"], ["IT"], years],
+                   {0: 119.0, 1: 116.0, 2: -7.0, 3: -6.5, 4: 11.0, 5: 11.0})
+    # before 1999 the euro series converts lire at the ECU market rate (lira up 8% in 1996)
+    gdp = jsonstat(["unit", "na_item", "geo", "time"], [3, 1, 1, 2], [["CP_MEUR", "CP_MNAC", "CLV_PCH_PRE"], ["B1GQ"], ["IT"], years],
+                   {0: 500000.0, 1: 575000.0, 2: 1000.0, 3: 1058.0, 4: 2.9, 5: 1.3})
+    data.eurostat_cache_path("gov_10dd_edpt1", geo="IT", unit="PC_GDP", sector="S13").write_text(json.dumps(edp))
+    data.eurostat_cache_path("nama_10_gdp", geo="IT", na_item="B1GQ").write_text(json.dumps(gdp))
+    f = data.fiscal_dataset("IT")
+    assert f.loc[1996, "nominal_growth"] == pytest.approx(0.058)
+    assert f.loc[1996, "inflation"] == pytest.approx(1.058 / 1.013 - 1)
+
+
 def test_imf_series_from_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("PUBLIC_DEBT_DATA_DIR", str(tmp_path))
     payload = {"values": {"GGXWDG_NGDP": {"ITA": {"1980": 55.0, "1981": 58.5}}}, "api": {"version": "1"}}
