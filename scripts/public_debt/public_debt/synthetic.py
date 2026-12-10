@@ -110,3 +110,59 @@ def structural_indicators(geos=PEERS, first=2000, last=2024, seed=10) -> dict:
 
     return {"employment_rate": panel(68, 4, 0.2), "female_employment_rate": panel(60, 6, 0.3),
             "old_age_dependency": panel(30, 3, 0.4), "rd_intensity": panel(1.8, 0.6, 0.01)}
+
+
+def public_finances_in_modern_history(first=1861, last=2024, seed=11, break_year=1968) -> pd.DataFrame:
+    """Long-run series shaped like data.public_finances_in_modern_history (percent), with a change of
+    perimeter in `break_year` (revenue and primary expenditure jump together), as in the official data."""
+    rng = np.random.default_rng(seed)
+    years = np.arange(first, last + 1)
+    n = years.size
+    trend = 10 + 25 * np.arange(n) / n
+    jump = np.where(years >= break_year, 12.0, 0.0)
+    rev = trend + jump + 0.8 * rng.standard_normal(n)
+    prim_exp = trend + jump + 1.0 + 2.0 * rng.standard_normal(n)
+    ie = np.clip(3 + 1.5 * rng.standard_normal(n), 0.5, None)
+    rgc = 2 + 3 * rng.standard_normal(n)
+    debt = [60.0]
+    for t in range(1, n):
+        debt.append(max(10.0, debt[-1] * (1 - 0.04) + (prim_exp[t] - rev[t]) + ie[t] + rng.normal(0, 1)))
+    out = pd.DataFrame({"d": debt, "pb": rev - prim_exp, "ie": ie, "rev": rev, "prim_exp": prim_exp, "rgc": rgc,
+                        "rltir": 2 + 3 * rng.standard_normal(n)}, index=pd.Index(years, name="year"))
+    out.iloc[0, 1:] = np.nan            # flows start one year after the debt, as for Italy
+    out.attrs["source"] = LABEL
+    return out
+
+
+def ameco(first=1960, last=2028, seed=12) -> pd.DataFrame:
+    """Series shaped like data.ameco(data.AMECO_LONG_RUN): debt (percent), real_gdp and deflator levels."""
+    rng = np.random.default_rng(seed)
+    years = np.arange(first, last + 1)
+    n = years.size
+    out = pd.DataFrame({"debt": 40 + np.cumsum(1.5 + 2 * rng.standard_normal(n)),
+                        "real_gdp": 1e5 * np.cumprod(1 + 0.02 + 0.02 * rng.standard_normal(n)),
+                        "deflator": 10 * np.cumprod(1 + np.clip(0.05 + 0.03 * rng.standard_normal(n), -0.01, None))},
+                       index=pd.Index(years, name="year"))
+    out.attrs["source"] = LABEL
+    return out
+
+
+def imf_panel(indicator, countries, first=1950, last=2024, seed=13) -> pd.DataFrame:
+    """Years x countries panel shaped like data.imf_panel (percent of GDP)."""
+    rng = np.random.default_rng([seed, *map(ord, indicator)])
+    years = pd.Index(np.arange(first, last + 1), name="year")
+    level, spread = {"pb": (0.0, 2.5), "d": (60.0, 20.0)}.get(indicator, (40.0, 5.0))
+    out = pd.DataFrame({c: level + rng.normal(0, spread) + rng.normal(0, spread / 3, years.size) for c in countries},
+                       index=years)
+    out.attrs["source"] = LABEL
+    return out
+
+
+def government_financial_transactions(first=1995, last=2025, seed=14) -> pd.DataFrame:
+    """Long table shaped like data.government_financial_transactions (EUR million)."""
+    rng = np.random.default_rng(seed)
+    rows = [(item, side, year, rng.normal(0, 4000 if item in ("F7", "F5") else 12000))
+            for item in ("F2", "F3", "F4", "F5", "F7", "F8") for side in ("ASS", "LIAB") for year in range(first, last + 1)]
+    out = pd.DataFrame(rows, columns=["item", "side", "year", "value"])
+    out.attrs["source"] = LABEL
+    return out

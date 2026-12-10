@@ -14,9 +14,18 @@ Sources (free reuse with acknowledgement of the source):
   - ``nama_10_pe``      population and employment (national accounts);
   - ``nama_10_a10_e``   hours worked by employed persons (all industries);
   - ``demo_pjanind``    population structure indicators (old-age dependency, share aged 15-64);
-  - ``lfsi_emp_a``      employment rates;  ``rd_e_gerdtot`` R&D expenditure.
+  - ``lfsi_emp_a``      employment rates;  ``rd_e_gerdtot`` R&D expenditure;
+  - ``nasa_10_f_tr``    financial transactions of general government by instrument and
+    side (assets, liabilities), EUR million, from 1995: the items below the line.
 * **IMF DataMapper** API (https://www.imf.org/external/datamapper/api/v1/<indicator>/<country>),
-  World Economic Outlook series such as GGXWDG_NGDP (gross debt, % of GDP; for Italy from 1988).
+  World Economic Outlook series such as GGXWDG_NGDP (gross debt, % of GDP; for Italy from 1988)
+  and the *Public Finances in Modern History* dataset (Mauro, Romeu, Binder and Zaman, 2015):
+  debt, primary balance, interest, revenue and primary expenditure in % of GDP, real growth and
+  real long-term interest rate, for Italy from 1861-1862 (the API returns every country).
+* **AMECO**, the annual macroeconomic database of the European Commission (DG ECFIN), bulk
+  download (https://ec.europa.eu/economy_finance/db_indicators/ameco/documents/ameco0.zip):
+  general government gross debt (EDP), real GDP and GDP deflator from 1960, on the current
+  national-accounts basis; the last years of each vintage are Commission forecasts.
 * **Optional long-run series**: a CSV placed in ``data/external/`` with the historical
   debt ratio since 1861 published by the Bank of Italy (Francese and Pace, 2008), columns
   ``year,debt_pct``. It is read if present and never downloaded automatically.
@@ -31,10 +40,12 @@ Units: fiscal ratios are returned as fractions of GDP (0.05 = 5%) and rates as d
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +53,14 @@ import pandas as pd
 
 EUROSTAT_URL = "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/{dataset}?{query}"
 IMF_URL = "https://www.imf.org/external/datamapper/api/v1/{indicator}/{countries}"
+AMECO_URL = "https://ec.europa.eu/economy_finance/db_indicators/ameco/documents/ameco0.zip"
+# IMF Public Finances in Modern History: indicator code -> description (percent of GDP unless stated).
+FPP_INDICATORS = {"d": "gross debt", "pb": "primary balance", "ie": "interest expenditure", "rev": "revenue",
+                  "prim_exp": "primary expenditure", "rgc": "real GDP growth (percent)",
+                  "rltir": "real long-term interest rate (percent)"}
+# AMECO codes without the country prefix: general government gross debt (EDP, % of GDP),
+# GDP at constant prices and the GDP price deflator.
+AMECO_LONG_RUN = {"debt": "1.0.319.0.UDGG", "real_gdp": "1.1.0.0.OVGD", "deflator": "3.1.0.0.PVGD"}
 USER_AGENT = "public-debt/0.1 (research scripts; https://github.com/paolo993788/Italian-public-debt)"
 PEERS = ("IT", "DE", "FR", "ES", "EU27_2020")
 
@@ -232,6 +251,19 @@ def structural_indicators(geos=PEERS, refresh=False) -> dict:
             "old_age_dependency": wide(dep), "rd_intensity": wide(rd)}
 
 
+def government_financial_transactions(geo="IT", refresh=False) -> pd.DataFrame:
+    """Financial transactions of general government (consolidated), EUR million, long format.
+
+    Columns: item (ESA 2010 instrument, e.g. F4 loans, F5 equity, F7 financial derivatives, F8 other
+    accounts), side (ASS = net acquisition of assets, LIAB = net incurrence of liabilities), year, value.
+    """
+    frame = eurostat("nasa_10_f_tr", refresh, geo=geo, sector="S13", unit="MIO_EUR", co_nco="CO")
+    out = frame.rename(columns={"na_item": "item", "finpos": "side"})[["item", "side", "year", "value"]].dropna()
+    out["year"] = out["year"].astype(int)
+    out.attrs["source"] = f"Eurostat nasa_10_f_tr, S13 consolidated, geo={geo}"
+    return out.reset_index(drop=True)
+
+
 # --------------------------------------------------------------------------- IMF and historical series
 
 
@@ -248,6 +280,79 @@ def imf_series(indicator: str, country="ITA", refresh=False) -> pd.Series:
     s.index.name = "year"
     s.attrs["source"] = f"IMF DataMapper, {indicator}"
     return s
+
+
+def imf_panel(indicator: str, countries, refresh=False) -> pd.DataFrame:
+    """One IMF DataMapper indicator for several countries (ISO-3 codes), years x countries."""
+    countries = list(countries)
+    path = cache_dir("imf") / f"{indicator}_{'-'.join(countries)}.json"
+    if refresh or not path.exists():
+        download(IMF_URL.format(indicator=indicator, countries="/".join(countries)), path)
+    values = json.loads(path.read_text(encoding="utf-8")).get("values", {}).get(indicator, {})
+    missing = [c for c in countries if not values.get(c)]
+    if missing:
+        raise KeyError(f"IMF DataMapper returned no {indicator} data for {missing}")
+    out = pd.DataFrame({c: pd.Series({int(k): float(v) for k, v in values[c].items() if v is not None})
+                        for c in countries}).sort_index()
+    out.index.name = "year"
+    out.attrs["source"] = f"IMF DataMapper, {indicator}"
+    return out
+
+
+def public_finances_in_modern_history(country="ITA", refresh=False) -> pd.DataFrame:
+    """IMF Public Finances in Modern History for one country, years x FPP_INDICATORS (percent).
+
+    The dataset splices national sources: for Italy the flows refer to central government until
+    1967 and to general government from 1968, and the ratios before 1995 use an older GDP basis
+    (see ``history.coverage_breaks`` and ``history.long_run_fiscal``).
+    """
+    out = pd.DataFrame({k: imf_series(k, country, refresh) for k in FPP_INDICATORS}).sort_index()
+    out.index.name = "year"
+    out.attrs["source"] = "IMF, Public Finances in Modern History (Mauro et al., 2015)"
+    return out
+
+
+def _ameco_values(header: list, fields: list) -> pd.Series:
+    years = {i: int(h) for i, h in enumerate(header) if h.isdigit()}
+    values = {}
+    for i, year in years.items():
+        try:
+            values[year] = float(fields[i])
+        except (IndexError, ValueError):  # "NA" marks a missing value
+            continue
+    return pd.Series(values, dtype=float)
+
+
+def ameco(codes: dict, country="ITA", refresh=False) -> pd.DataFrame:
+    """Annual AMECO series for one country, years x names.
+
+    ``codes`` maps a column name to an AMECO code without the country prefix, for example
+    ``{"deflator": "3.1.0.0.PVGD"}`` (see AMECO_LONG_RUN). The bulk archive (about 7 MB) is
+    downloaded once and cached; a code that is not found raises an error.
+    """
+    path = cache_dir("ameco") / "ameco0.zip"
+    if refresh or not path.exists():
+        download(AMECO_URL, path, timeout=600)
+    wanted = {f"{country}.{code}": name for name, code in codes.items()}
+    found = {}
+    with zipfile.ZipFile(path) as archive:
+        for member in archive.namelist():
+            with archive.open(member) as handle:
+                header = None
+                for line in io.TextIOWrapper(handle, encoding="latin-1"):
+                    fields = [x.strip() for x in line.rstrip("\n").split(";")]
+                    if header is None:
+                        header = fields
+                    elif fields[0] in wanted:
+                        found[wanted[fields[0]]] = _ameco_values(header, fields)
+    missing = [f"{country}.{codes[name]}" for name in codes if name not in found]
+    if missing:
+        raise KeyError(f"AMECO codes not found: {missing}")
+    out = pd.DataFrame(found)[list(codes)].sort_index()
+    out.index = out.index.astype(int)
+    out.index.name = "year"
+    out.attrs["source"] = "European Commission, AMECO"
+    return out
 
 
 def historical_debt(path=None) -> pd.Series | None:
@@ -272,6 +377,7 @@ def main(argv=None):
     bond_yields(refresh=True)
     labour_and_population(args.geo, refresh=True)
     structural_indicators(refresh=True)
+    government_financial_transactions(args.geo, refresh=True)
     print(f"Eurostat datasets cached in {cache_dir('eurostat')}")
 
 

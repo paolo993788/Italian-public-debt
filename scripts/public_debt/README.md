@@ -1,6 +1,6 @@
 # Public debt: accounting, fiscal analysis and C++ debt sustainability
 
-Python package with a C++17 engine (pybind11) to analyse Italy's public debt: debt-dynamics decomposition and counterfactuals, cyclically adjusted balances and fiscal reaction functions, growth accounting, deterministic projections, a stochastic debt sustainability analysis (Monte Carlo fan charts and fiscal-adjustment grids), and panel estimates of fiscal fatigue, debt limits and sovereign spreads. It downloads official data from Eurostat and the IMF.
+Python package with a C++17 engine (pybind11) to analyse Italy's public debt: debt-dynamics decomposition and counterfactuals, a long-run history of the debt since 1968, cyclically adjusted balances and fiscal reaction functions, growth accounting, deterministic projections, a stochastic debt sustainability analysis (Monte Carlo fan charts and fiscal-adjustment grids), and panel estimates of fiscal fatigue, debt limits and sovereign spreads. It downloads official data from Eurostat, the IMF and the European Commission (AMECO).
 
 ## Requirements
 
@@ -39,18 +39,21 @@ In Visual Studio Code, install the *Python*, *Jupyter* and *C/C++* extensions, s
 | --- | --- | --- |
 | `gov_10dd_edpt1` | Eurostat | EDP gross debt (GD), net lending/borrowing (B9), interest (D41PAY), % of GDP, general government, from 1995 |
 | `nama_10_gdp` | Eurostat | GDP at current prices in national currency (CP_MNAC; for euro members the euro at the irrevocable conversion rate) and real growth (CLV_PCH_PRE). The euro series (CP_MEUR) is not used for growth: before 1999 it converts at market ECU rates, which adds exchange-rate movements to growth (Italy: +15.0% in 1996 instead of +5.8%) |
+| `nasa_10_f_tr` | Eurostat | Financial transactions of general government (S13) by instrument, consolidated, EUR million, from 1995 |
 | `gov_10a_main`, `gov_10a_exp` | Eurostat | Revenue and expenditure by ESA 2010 item and by COFOG function, % of GDP |
 | `irt_lt_mcby_a` | Eurostat | 10-year government bond yields (convergence criterion) |
 | Panel of 13 countries | Eurostat `gov_10dd_edpt1`, `nama_10_gdp`, `irt_lt_mcby_a` | AT, BE, DE, DK, EL, ES, FI, FR, IE, IT, NL, PT, SE (Greece is `EL` in Eurostat codes), 1995-2025 |
 | `nama_10_pe`, `nama_10_a10_e`, `demo_pjanind`, `lfsi_emp_a`, `rd_e_gerdtot` | Eurostat | Population, employment, hours worked, working-age share (100 minus the shares aged 0-14 and 65+), employment rates, old-age dependency, R&D |
 | `GGXWDG_NGDP` | IMF DataMapper (World Economic Outlook) | Gross debt, % of GDP (for Italy from 1988, with projections) |
+| `d`, `pb`, `ie`, `rev`, `prim_exp`, `rgc`, `rltir` | IMF DataMapper, *Public Finances in Modern History* (Mauro, Romeu, Binder and Zaman, 2015) | Debt, primary balance, interest, revenue and primary expenditure (% of GDP), real growth and real long-term interest rate; Italy from 1861 and 16 peers. National sources whose coverage changes over time (Italy: central government until 1967, general government from 1968); ratios on the GDP estimates of the time |
+| `1.0.319.0.UDGG`, `1.1.0.0.OVGD`, `3.1.0.0.PVGD` | European Commission, AMECO (bulk file `ameco0.zip`) | General government gross debt (% of GDP, ESA 2010), real GDP and GDP deflator from 1960; the last years of each release are forecasts |
 | `data/external/debt_1861.csv` (optional) | User-provided, for example the Bank of Italy series of Francese and Pace (2008) | Columns `year,debt_pct`; read if present, never downloaded or committed |
 
-Downloads are cached in `data/raw/` (ignored by Git); `PUBLIC_DEBT_DATA_DIR` changes the base folder. Eurostat and IMF data may be reused with acknowledgement of the source. Codes are selected after download; if Eurostat renames a code, the error message lists the available ones.
+Downloads are cached in `data/raw/` (ignored by Git); `PUBLIC_DEBT_DATA_DIR` changes the base folder. Eurostat, IMF and AMECO data may be reused with acknowledgement of the source. Codes are selected after download; if Eurostat renames a code, the error message lists the available ones.
 
 ## Outputs
 
-Figures and tables in `outputs/debt_history/`, `outputs/public_accounts/`, `outputs/growth_drivers/`, `outputs/sustainability/` and `outputs/fiscal_space/`.
+Figures and tables in `outputs/debt_history/`, `outputs/public_accounts/`, `outputs/growth_drivers/`, `outputs/sustainability/`, `outputs/fiscal_space/` and `outputs/debt_roots/`.
 
 The README charts are drawn by `python -m public_debt.readme_figures` (official data; `--synthetic` for an offline check) and saved in a light and a dark variant in `docs/figures/`, the only generated files committed to the repository.
 
@@ -59,6 +62,8 @@ The README charts are drawn by `python -m public_debt.readme_figures` (official 
 **Units.** Ratios are fractions of GDP and rates decimals in the code; charts and tables show percentages.
 
 **Debt decomposition** (`public_debt/accounting.py`): $d_t - d_{t-1} = -pb_t + d_{t-1}(i_t-\gamma_t)/(1+\gamma_t) + sfa_t$, with the snowball split into interest $d_{t-1}i_t/(1+\gamma_t)$, real growth $-d_{t-1}g_t/(1+\gamma_t)$ and inflation $-d_{t-1}\pi_t(1+g_t)/(1+\gamma_t)$ effects (European Commission convention). The effective rate is interest paid over the previous year's debt, $i_t = \text{int}_t(1+\gamma_t)/d_{t-1}$; the stock-flow adjustment is the residual. Counterfactuals replay the identity with modified components and observed stock-flow adjustments.
+
+**Long-run history** (`public_debt/history.py`): `long_run_fiscal` joins three sources into one dataset for the identity above. Until 1994 it takes the debt ratio, real growth and the GDP deflator from AMECO and the primary balance and interest from the IMF FPP; from 1995 it takes Eurostat. The FPP flows are moved to the AMECO GDP basis with $k_t = d^{\text{AMECO}}_t / d^{\text{FPP}}_t$, which assumes that both sources measure the same debt and differ only in GDP ($k$ is 0.94-0.99 for Italy in 1968-1994). The series start in the year of the last change of perimeter (1968 for Italy), found by `coverage_breaks` as a simultaneous jump of at least 8 points of GDP in revenue and primary expenditure. Before 1995 the stock-flow adjustment is a residual. The module also sums the contributions by era, ranks cumulative primary balances across countries with a flag for perimeter changes, estimates the fiscal reaction by regime and measures the effect on the debt of financial transactions below the line (net acquisition of assets, minus net incurrence of liabilities for instruments that are not debt).
 
 **Fiscal analysis** (`public_debt/fiscal.py`): Hodrick-Prescott output gap ($\lambda = 100$), cyclically adjusted balance with semi-elasticity 0.55, fiscal stance as the change in the cyclically adjusted primary balance, Bohn (1998) fiscal reaction function with Newey-West standard errors, optional indicator variables for exceptional years and sample restrictions.
 
@@ -72,7 +77,7 @@ The README charts are drawn by `python -m public_debt.readme_figures` (official 
 
 ## Verification
 
-Run `python -m pytest tests/public_debt` (28 tests, about 10 seconds):
+Run `python -m pytest tests/public_debt` (41 tests, about 10 seconds):
 
 | Check | Tolerance |
 | --- | --- |
@@ -86,7 +91,12 @@ Run `python -m pytest tests/public_debt` (28 tests, about 10 seconds):
 | Fiscal reaction and VAR(1) recover known parameters from simulated data; an indicator variable absorbs an exceptional shift without biasing the debt response | 0.005-0.1 (sampling error) |
 | Growth decomposition is exact | $10^{-14}$ |
 | Eurostat JSON-stat and IMF parsers; offline assembly of the fiscal dataset from cached files | exact |
-| Nominal growth measured in national currency, not in euro converted at market rates before 1999 | relative $10^{-6}$ |
+| Nominal growth measured in national currency, not in euro converted at market rates before 1999; IMF panels, FPP, AMECO archive and financial transactions read from cached files, with missing codes reported | relative $10^{-6}$; exact |
+| Long-run join: starts at the change of perimeter, FPP flows rescaled by $k$, AMECO debt to 1994, Eurostat unchanged from 1995, gaps in Eurostat growth filled from AMECO; rescaling neutral when the sources agree | relative $10^{-12}$; exact |
+| Long-run decomposition closes the identity, the replay reproduces the observed path, era sums equal the annual sums; the interest-growth differential and the real effective rate are zero in limiting cases | $10^{-12}$ to $10^{-9}$ |
+| Counterfactual with $i = \gamma$, no primary balance and no stock-flow adjustment keeps the ratio constant; a partial override equals the full override over the same years, and a missing value in an override propagates | relative $10^{-12}$; exact |
+| Coverage breaks found only for same-direction jumps; cumulative primary balances ranked and flagged; below-the-line signs for debt and non-debt instruments | exact; relative $10^{-6}$ |
+| Fiscal reaction by regime recovers known responses (0 and 0.05) from simulated data | 0.01 (sampling error) |
 | Within estimator equals the dummy-variable regression, with and without year effects; entity and year effects reproduce the fitted values | relative $10^{-9}$, absolute $10^{-10}$ |
 | Driscoll-Kraay (zero lags) and cluster-robust standard errors against direct formulas | relative $10^{-10}$ |
 | Debt limit: infinite for a reaction steeper than the stabilising line, undefined below it, equal to the root of the cubic case (brentq), lower with a debt-dependent rate | $10^{-6}$; exact |
@@ -147,5 +157,6 @@ CI runs both, plus GCC and Clang builds with warnings as errors.
 - Francese, M. and Pace, A. (2008). Il debito pubblico italiano dall'Unità a oggi. Banca d'Italia, Questioni di Economia e Finanza 31.
 - Ghosh, A. R., Kim, J. I., Mendoza, E. G., Ostry, J. D. and Qureshi, M. S. (2013). Fiscal fatigue, fiscal space and debt sustainability in advanced economies. *Economic Journal*, 123(566), F4-F30.
 - IMF (2021). Review of the Debt Sustainability Framework for Market Access Countries.
+- Mauro, P., Romeu, R., Binder, A. and Zaman, A. (2015). A modern history of fiscal prudence and profligacy. *Journal of Monetary Economics*, 76, 55-70.
 - Mourre, G., Poissonnier, A. and Lausegger, M. (2019). The semi-elasticities underlying the cyclically-adjusted budget balance. European Commission Discussion Paper 098.
 - Blackman, D. and Vigna, S. (2021). Scrambled linear pseudorandom number generators. *ACM TOMS*, 47(4) (public-domain xoshiro256** reference code).
