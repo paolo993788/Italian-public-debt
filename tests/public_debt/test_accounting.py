@@ -46,6 +46,44 @@ def test_stabilising_primary_balance_formula():
     assert accounting.stabilising_primary_balance(1.2, 0.03, 0.01, 0.02) == pytest.approx(1.2 * (0.03 - 0.0302) / 1.0302)
 
 
+
+def test_primary_balance_gap_is_the_fall_in_debt_before_stock_flow_adjustments(fiscal):
+    gap = accounting.primary_balance_gap(fiscal)
+    dec = accounting.debt_decomposition(fiscal)
+    # the stabilising balance is the snowball of the Commission's decomposition, so the gap closes the identity
+    np.testing.assert_allclose(gap["debt-stabilising primary balance"], dec["snowball"], atol=1e-14)
+    np.testing.assert_allclose(gap["gap"], dec["stock-flow adjustment"] - dec["change in debt"], atol=1e-14)
+
+
+def test_primary_balance_at_the_stabilising_level_keeps_the_ratio_constant(fiscal):
+    # Limiting case: with pb = pb* and no stock-flow adjustment the gap is zero and the ratio stays at d0.
+    f, d0 = fiscal.copy(), 1.2
+    gamma = (1 + f["real_growth"]) * (1 + f["inflation"]) - 1
+    f["debt"] = d0
+    f["interest"] = d0 * f["effective_rate"] / (1 + gamma)
+    f["primary_balance"] = accounting.stabilising_primary_balance(d0, f["effective_rate"], f["real_growth"], f["inflation"])
+    np.testing.assert_allclose(accounting.primary_balance_gap(f)["gap"], 0.0, atol=1e-15)
+    path = accounting.replay(d0, f["effective_rate"], f["real_growth"], f["inflation"], f["primary_balance"], np.zeros(len(f)))
+    np.testing.assert_allclose(path, d0, rtol=1e-12)
+
+
+def test_carry_forward_is_the_replay_that_spends_the_interest_saving(fiscal):
+    # A replay that ends in 2005 is carried forward with the observed changes in the ratio; by the identity this
+    # equals replaying from its 2005 value with the primary balance lowered by the interest-growth saving.
+    cf = accounting.counterfactual(fiscal, 1999, primary_balance=fiscal["primary_balance"].loc[2000:2005] + 0.01)
+    path = accounting.carry_forward(cf.loc[:2005], fiscal["debt"], 2005)
+    assert list(path.index) == list(fiscal.loc[2000:].index)
+    np.testing.assert_allclose(path.loc[:2005], cf.loc[:2005], rtol=0, atol=0)
+    distance = fiscal.loc[2005, "debt"] - cf.loc[2005]
+    w = fiscal.loc[2006:]
+    gamma = (1 + w["real_growth"]) * (1 + w["inflation"]) - 1
+    saving = distance * (w["effective_rate"] - gamma) / (1 + gamma)
+    sfa = accounting.debt_decomposition(fiscal)["stock-flow adjustment"].loc[2006:]
+    replayed = accounting.replay(cf.loc[2005], w["effective_rate"], w["real_growth"], w["inflation"],
+                                 w["primary_balance"] - saving, sfa)
+    np.testing.assert_allclose(path.loc[2006:], replayed, rtol=1e-12)
+    np.testing.assert_allclose(fiscal.loc[2006:, "debt"] - path.loc[2006:], distance, rtol=1e-12)
+
 def test_by_period_sums_years(fiscal):
     dec = accounting.debt_decomposition(fiscal)
     table = accounting.by_period(dec, {"a": (1996, 2000), "b": (2001, 2024)})
