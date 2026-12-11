@@ -37,6 +37,23 @@ THEMES["dark"].update({
     "negative": "#f18a86", "band": (0.20, 0.35),
 })
 
+# Revision 2. The same five hues in the same order, stepped for each mode so that every slot passes the
+# categorical checks of the data-visualisation palette validator (OKLCH lightness band, chroma of at least 0.10,
+# adjacent colour-vision separation, contrast of at least 3:1 with the surface); see docs/figure-style.md.
+# The revision 1 dark steps were too light and too grey for their band, which read as pastel. The dark surface is
+# GitHub's dark canvas, so the README charts sit on the page without a visible box. `residual` is a neutral for
+# residual items such as stock-flow adjustments, as in IMF and European Commission debt decompositions.
+THEMES["light"].update({
+    "grid": "#e3e8ec", "neutral": "#eef2f5", "residual": "#8c96a0",
+    "series": ["#0a5f96", "#b25722", "#00826f", "#a2790d", "#7f4b8c"],
+})
+THEMES["dark"].update({
+    "surface": "#0d1117", "ink": "#e6edf3", "ink2": "#b8c2cc", "muted": "#8b949e",
+    "grid": "#262c36", "axis": "#6e7681", "neutral": "#161b22", "residual": "#7d8590",
+    "series": ["#4496d6", "#d97742", "#17ac9d", "#bc912b", "#af76bd"],
+    "negative": "#f0766f", "band": (0.22, 0.40),
+})
+
 WIDTH, DPI = 10.0, 240
 # Matplotlib bundles both the regular and bold faces.
 SANS = ["DejaVu Sans"]
@@ -72,6 +89,92 @@ def header(fig, t: dict, title: str, subtitle: str | None = None, source: str | 
         fig.text(0.07, 0.887, subtitle, fontsize=10, color=t["ink2"], ha="left", va="top")
     if source:
         fig.text(0.07, 0.025, source, fontsize=8.5, color=t["muted"], ha="left", va="bottom")
+
+
+MINUS = "\u2212"   # typographic minus sign
+MARGIN = 0.32        # outer margin of README figures, inches
+
+
+def signed(value: float, decimals: int = 1) -> str:
+    """Number with an explicit sign and a typographic minus: +3.3, \u22121.1, 0."""
+    if round(value, decimals) == 0:
+        return "0"
+    return f"{value:+.{decimals}f}".replace("-", MINUS)
+
+
+def text_width(fig, text: str, fontsize: float, weight: str = "normal") -> float:
+    """Width of `text` in inches, measured with the figure's renderer."""
+    probe = fig.text(0, 0, text, fontsize=fontsize, weight=weight)
+    try:
+        return probe.get_window_extent(renderer=fig.canvas.get_renderer()).width / fig.dpi
+    finally:
+        probe.remove()
+
+
+def compose(fig, axes, t: dict, title: str, subtitle: str | None = None, source: str | None = None, key=None,
+            key_cols: int | None = None, gutter: float = 0.0, wspace: float = 0.45, panel_lines: int = 0) -> dict:
+    """Lay out a README figure in reading order: title, subtitle, colour key, plot(s), source.
+
+    Title, subtitle, key and source start at the outer margin, and each row of plots starts right after its y tick
+    labels, which are measured, so that everything shares one left edge. `gutter` (inches) stays free to the right
+    of each plot for direct labels, and `panel_lines` reserves room for that many lines of panel title above each
+    plot. Call it after the axes are drawn and formatted, and add direct labels afterwards. Returns the artists.
+    """
+    axes = list(np.atleast_1d(axes))
+    width, height = fig.get_size_inches()
+    pt = 1 / 72
+    x0, y = MARGIN / width, 1 - 0.24 / height
+    out = {"title": fig.text(x0, y, title, fontsize=15.5, weight="bold", color=t["ink"], ha="left", va="top")}
+    y -= (15.5 * 1.22 * (title.count("\n") + 1) + 6) * pt / height
+    if subtitle:
+        out["subtitle"] = fig.text(x0, y, subtitle, fontsize=10.5, color=t["ink2"], ha="left", va="top", linespacing=1.35)
+        y -= (10.5 * 1.35 * (subtitle.count("\n") + 1) + 10) * pt / height
+    if key:
+        out["key"] = fig.legend(handles=key, loc="upper left", bbox_to_anchor=(x0, y), bbox_transform=fig.transFigure,
+                                ncol=key_cols or len(key), frameon=False, borderaxespad=0, borderpad=0, fontsize=9.5,
+                                handlelength=1.7, handleheight=0.9, handletextpad=0.6, columnspacing=2.0,
+                                labelcolor=t["ink2"])
+        fig.canvas.draw()
+        y = out["key"].get_window_extent().transformed(fig.transFigure.inverted()).y0
+    top = y - (14 + (panel_lines * 10.5 * 1.35 + 6 if panel_lines else 0)) * pt / height
+    base = 0.16 / height
+    if source:
+        out["source"] = fig.text(x0, base, source, fontsize=8.5, color=t["muted"], ha="left", va="bottom")
+        base += (8.5 * 1.25 + 14) * pt / height
+    else:
+        base += 8 * pt / height
+    for _ in range(2):            # tick labels can change once the plots take their final size
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        tall = max((lab.get_window_extent(renderer).height for ax in axes for lab in ax.get_xticklabels()
+                    if lab.get_visible() and lab.get_text()), default=0.0) / fig.dpi
+        wide = max((lab.get_window_extent(renderer).width for lab in axes[0].get_yticklabels()
+                    if lab.get_visible() and lab.get_text()), default=0.0) / fig.dpi
+        pad = 6 * pt
+        bottom = base + (tall + pad if tall else 0.0) / height
+        left = x0 + (wide + pad if wide else 0.0) / width
+        n = len(axes)
+        span = 1 - MARGIN / width - left - n * gutter / width - (n - 1) * wspace / width
+        panel = span / n
+        for k, ax in enumerate(axes):
+            ax.set_position([left + k * (panel + (gutter + wspace) / width), bottom, panel, top - bottom])
+    return out
+
+
+def direct_labels(ax, t: dict, items, min_gap: float = 13.0, dx: float = 10.0, fontsize: float = 9.5) -> None:
+    """Labels right of chosen points, e.g. line ends: `items` is a list of (x, y, text, colour).
+
+    Each point gets a dot with a surface ring; labels are spread vertically to at least `min_gap` points, and a
+    hairline links a label that had to move to its point, so labels can sit in the margin right of the plot.
+    """
+    offsets = label_offsets(ax, [y for _, y, _, _ in items], min_gap=min_gap)
+    for (x, y, text, color), dy in zip(items, offsets):
+        ax.plot([x], [y], "o", ms=6.5, color=color, mec=t["surface"], mew=1.8, zorder=6, clip_on=False)
+        if abs(dy) >= 1.0:
+            ax.annotate("", (x, y), xytext=(dx - 2, dy), textcoords="offset points", annotation_clip=False,
+                        arrowprops={"arrowstyle": "-", "color": t["muted"], "lw": 0.7, "shrinkA": 0, "shrinkB": 4.5})
+        ax.annotate(text, (x, y), xytext=(dx, dy), textcoords="offset points", fontsize=fontsize, color=t["ink2"],
+                    va="center", ha="left", annotation_clip=False)
 
 
 def end_label(ax, t: dict, x, y, text: str, color: str, dy: float = 0.0, dx: float = 6.0):

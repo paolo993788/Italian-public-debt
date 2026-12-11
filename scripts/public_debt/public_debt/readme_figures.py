@@ -13,20 +13,27 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.colors import to_rgb
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 
 from . import accounting, data, dsa, fiscal_space as fs, synthetic
-from .figstyle import band, end_label, header, new_figure, percent_axis, point_label, render
+from .figstyle import MINUS, WIDTH, compose, direct_labels, render, signed, text_width
 from .var import fit_var1
 
 # Assumptions shared with notebook 4 (see its first cell).
 REAL_GROWTH, INFLATION, REFINANCING_SHARE, EPSILON, SEED = 0.008, 0.020, 0.15, 0.5, 20250101
 COMPONENTS = ["primary deficit", "interest", "real growth", "inflation", "stock-flow adjustment"]
+LABELS = {"primary deficit": "Primary deficit", "interest": "Interest", "real growth": "Real growth",
+          "inflation": "Inflation", "stock-flow adjustment": "Stock-flow adjustment"}
 COFOG_SHOWN = {"GF1002": "Old-age pensions", "GF0107": "Interest", "GF1003": "Survivors' pensions",
                "GF03": "Public order and safety", "GF02": "Defence", "GF04": "Economic affairs",
                "GF1005": "Unemployment", "GF1004": "Family and children", "GF07": "Health",
                "GF09": "Education", "GF1001": "Sickness and disability"}
+DASH = "\u2013"   # en dash, for ranges of years
 
 
 def load(official=True, n_paths=100_000) -> dict:
@@ -64,54 +71,114 @@ def load(official=True, n_paths=100_000) -> dict:
     return out
 
 
+def _figure(height: float):
+    fig = plt.figure(figsize=(WIDTH, height))
+    return fig, fig.add_axes([0.1, 0.12, 0.8, 0.7])
+
+
+def _gutter(fig, labels, dx: float = 10.0) -> float:
+    """Room in inches for direct labels right of a plot."""
+    return (dx + 6) / 72 + max(text_width(fig, s, 9.5) for s in labels)
+
+
+def _blend(color, surface, alpha: float) -> tuple:
+    """Opaque equivalent of `color` drawn with `alpha` over `surface`, so that keys match overlapping bands."""
+    c, s = np.array(to_rgb(color)), np.array(to_rgb(surface))
+    return tuple(alpha * c + (1 - alpha) * s)
+
+
+def _percent(ax, axis="y"):
+    (ax.yaxis if axis == "y" else ax.xaxis).set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0f}%"))
+
+
 def debt_ratio(t, d):
     it, peer, imf = d["it"], d["peer"], d["imf"]
-    fig, ax = new_figure(t)
+    fig, ax = _figure(5.3)
     c_it, c_eu = t["series"][0], t["series"][1]
-    ax.plot(it.index, 100 * it["debt"], color=c_it, label="Italy")
-    ax.plot(peer.index, 100 * peer["debt"], color=c_eu, label="EU27")
-    last = int(it.index.max())
+    y_it, y_eu = 100 * it["debt"], 100 * peer["debt"]
+    first, last = int(y_it.index.min()), int(y_it.index.max())
+    end, proj = last, None
     if imf is not None and imf.index.max() > last:
-        proj = imf.loc[last:last + 5]
-        ax.plot(proj.index, proj.values, color=c_it, ls=(0, (3, 2)), lw=1.6, label="Italy, IMF projection")
-    point_label(ax, t, last, 100 * it["debt"].iloc[-1], f"{last}: {100 * it['debt'].iloc[-1]:.1f}%", c_it, dy=10)
-    end_label(ax, t, int(peer.index.max()), 100 * peer["debt"].iloc[-1], f"EU27 {100 * peer['debt'].iloc[-1]:.1f}%", c_eu)
-    peak = int(it["debt"].idxmax())
-    point_label(ax, t, peak, 100 * it["debt"].max(), f"{peak}: {100 * it['debt'].max():.1f}%", c_it)
-    low = int(it.loc[:2010, "debt"].idxmin())
-    point_label(ax, t, low, 100 * it.loc[low, "debt"], f"{low}: {100 * it.loc[low, 'debt']:.1f}%", c_it, dy=-12)
-    percent_axis(ax)
-    ax.set_ylim(40, 170)
-    ax.legend(loc="upper left", ncol=3)
-    header(fig, t, "Italy's public debt is back on the rise",
-           "General government gross debt, % of GDP (excessive deficit procedure definition)",
-           d["source"].format(datasets="gov_10dd_edpt1") + "; IMF World Economic Outlook (projection)")
+        proj = imf.loc[last:last + 5].astype(float)
+        end = int(proj.index.max())
+        ax.axvspan(last, end + 0.6, color=t["neutral"], lw=0, zorder=0)
+        ax.annotate("IMF projection", (last, 1), xycoords=("data", "axes fraction"), xytext=(6, -3),
+                    textcoords="offset points", ha="left", va="top", fontsize=8.5, color=t["muted"])
+        ax.plot(proj.index, proj.to_numpy(), color=c_it, lw=2.0, ls=(0, (3, 2)), zorder=3)
+    ax.axhline(60, color=t["muted"], lw=0.9, ls=(0, (1, 2.5)), zorder=1)
+    ax.annotate("60% reference value", (first, 60), xytext=(0, -4), textcoords="offset points", ha="left",
+                va="top", fontsize=8.5, color=t["muted"])
+    ax.plot(y_eu.index, y_eu, color=c_eu, lw=2.2, zorder=4)
+    ax.plot(y_it.index, y_it, color=c_it, lw=2.6, zorder=5)
+    peak, low = int(y_it.idxmax()), int(y_it.loc[:2010].idxmin())
+    for year, dy, va in ((peak, 9, "bottom"), (low, -11, "top")):
+        ax.plot([year], [y_it[year]], "o", ms=5.5, color=c_it, mec=t["surface"], mew=1.6, zorder=6)
+        ax.annotate(f"{year}: {y_it[year]:.1f}%", (year, y_it[year]), xytext=(0, dy), textcoords="offset points",
+                    ha="center", va=va, fontsize=9, color=t["ink2"])
+    ax.set_xlim(first - 0.6, end + 0.6)
+    ax.set_xticks(range(first + (-first) % 5, end + 1, 5))
+    ax.set_ylim(0, 175)
+    ax.set_yticks([0, 40, 80, 120, 160])
+    _percent(ax)
+    key = [Line2D([], [], color=c_it, lw=2.6, label="Italy"), Line2D([], [], color=c_eu, lw=2.2, label="EU27")]
+    eu_end = int(y_eu.index.max())
+    if proj is not None:
+        key.append(Line2D([], [], color=c_it, lw=2.0, ls=(0, (3, 2)), label="Italy, IMF projection"))
+        margin = [(end, float(proj.iloc[-1]), f"{proj.iloc[-1]:.1f}% in {end}", c_it)]
+        inside = [(eu_end, float(y_eu.iloc[-1]), f"EU27 {y_eu.iloc[-1]:.1f}%", c_eu)]
+    else:
+        margin = [(last, float(y_it.iloc[-1]), f"Italy {y_it.iloc[-1]:.1f}%", c_it),
+                  (eu_end, float(y_eu.iloc[-1]), f"EU27 {y_eu.iloc[-1]:.1f}%", c_eu)]
+        inside = []
+    gap = y_it.iloc[-1] - y_eu.iloc[-1]
+    compose(fig, ax, t, f"Italy's public debt is back on the rise, {gap:.0f} points of GDP above the EU27",
+            "General government gross debt, % of GDP (excessive deficit procedure definition)",
+            d["source"].format(datasets="gov_10dd_edpt1") + "; IMF World Economic Outlook (projection)",
+            key=key, gutter=_gutter(fig, [s for _, _, s, _ in margin]))
+    direct_labels(ax, t, margin + inside)
+    if proj is not None:   # last observation, above the start of the projection
+        ax.plot([last], [y_it.iloc[-1]], "o", ms=6.5, color=c_it, mec=t["surface"], mew=1.8, zorder=6)
+        ax.annotate(f"{last}: {y_it.iloc[-1]:.1f}%", (last, y_it.iloc[-1]), xytext=(0, 10), textcoords="offset points",
+                    ha="center", va="bottom", fontsize=9, color=t["ink2"])
     return fig
 
 
 def decomposition(t, d):
     table = d["periods"]
-    fig, ax = new_figure(t)
-    fig.subplots_adjust(right=0.74)
-    x = np.arange(len(table))
+    fig, ax = _figure(5.5)
+    colors = {c: t["series"][k] for k, c in enumerate(COMPONENTS[:4])}
+    colors["stock-flow adjustment"] = t["residual"]      # a residual, drawn in a neutral colour
+    rows = np.arange(len(table))[::-1]                     # first period on top
     pos, neg = np.zeros(len(table)), np.zeros(len(table))
-    for k, comp in enumerate(COMPONENTS):
+    for comp in COMPONENTS:
         v = table[comp].to_numpy()
         up, down = np.where(v > 0, v, 0.0), np.where(v < 0, v, 0.0)
-        ax.bar(x, up, 0.42, bottom=pos, color=t["series"][k], edgecolor=t["surface"], linewidth=1.5, label=comp.capitalize())
-        ax.bar(x, down, 0.42, bottom=neg, color=t["series"][k], edgecolor=t["surface"], linewidth=1.5)
+        for values, left in ((up, pos), (down, neg)):
+            ax.barh(rows, values, 0.6, left=left, color=colors[comp], edgecolor=t["surface"], linewidth=1.4, zorder=3)
         pos, neg = pos + up, neg + down
     change = table["change in debt"].to_numpy()
-    ax.plot(x, change, "D", ms=8, color=t["ink"], mec=t["surface"], mew=2, zorder=5, label="Change in the debt ratio")
-    for xi, c in zip(x, change):
-        ax.annotate(f"{c:+.1f}", (xi, c), xytext=(16, 0), textcoords="offset points", va="center", fontsize=9, color=t["ink"])
-    ax.axhline(0, color=t["axis"], lw=1)
-    ax.set_xticks(x, table.index)
-    ax.yaxis.set_major_formatter(lambda v, _: f"{v:+.0f}" if v else "0")
-    ax.legend(loc="center left", bbox_to_anchor=(1.0, 0.5))
-    header(fig, t, "Contributions to changes in the public debt ratio",
-           "Contributions to the change in the debt ratio by period, percentage points of GDP",
-           d["source"].format(datasets="gov_10dd_edpt1, nama_10_gdp") + "; computations in notebook 1")
+    ax.scatter(change, rows, marker="D", s=54, color=t["ink"], edgecolors=t["surface"], linewidths=1.6, zorder=5)
+    for r, p, c in zip(rows, pos, change):
+        ax.annotate(f"net {signed(c)}", (max(p, c), r), xytext=(8, 0), textcoords="offset points", va="center",
+                    ha="left", fontsize=9.5, color=t["ink"])
+    ax.axvline(0, color=t["axis"], lw=1, zorder=4)
+    lo, hi = float(neg.min()), float(max(pos.max(), change.max()))
+    ax.set_xlim(lo - 0.04 * (hi - lo), hi + 0.17 * (hi - lo))
+    ax.set_ylim(rows.min() - 0.55, rows.max() + 0.55)
+    ax.set_yticks(rows, [p.replace("-", DASH) for p in table.index])
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", visible=True)
+    ax.spines["bottom"].set_visible(False)
+    ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: signed(v, 0)))
+    key = [Patch(facecolor=colors[c], edgecolor="none", label=LABELS[c]) for c in COMPONENTS]
+    key.append(Line2D([], [], marker="D", ls="none", ms=7, color=t["ink"], mec=t["surface"], mew=1.2,
+                      label="Net change"))
+    early = table.loc[[p for p in table.index if int(p[:4]) < 2020], "primary deficit"]
+    title = ("Interest raised debt in every period; primary surpluses offset it until 2019"
+             if (table["interest"] > 0).all() and (early < 0).all() else "What moved the debt ratio, period by period")
+    compose(fig, ax, t, title,
+            "Contributions to the change in the general government debt ratio, percentage points of GDP",
+            d["source"].format(datasets="gov_10dd_edpt1, nama_10_gdp") + "; decomposition as in notebook 1", key=key)
     return fig
 
 
@@ -121,58 +188,72 @@ def spending_gap(t, d):
     w = cof[cof["year"] == year].pivot_table(index="cofog", columns="geo", values="value")
     gap = (w["IT"] - w["EU27_2020"]).reindex(list(COFOG_SHOWN)).dropna()
     gap.index = [COFOG_SHOWN[c] for c in gap.index]
-    gap = gap.sort_values()
-    fig, ax = new_figure(t, height=5.0)
-    fig.subplots_adjust(left=0.26, right=0.93)
-    ax.barh(np.arange(len(gap)), gap.to_numpy(), 0.55, color=t["series"][0])
-    for k, v in enumerate(gap):
-        ax.annotate(f"{v:+.1f}", (v, k), xytext=(5 if v >= 0 else -5, 0), textcoords="offset points",
-                    ha="left" if v >= 0 else "right", va="center", fontsize=9, color=t["ink2"])
-    ax.set_yticks(np.arange(len(gap)), gap.index)
-    ax.grid(axis="y", visible=False)
-    ax.grid(axis="x", visible=True)
-    ax.axvline(0, color=t["axis"], lw=1)
-    lim = 1.25 * np.abs(gap).max()
-    ax.set_xlim(-lim, lim)
-    ax.xaxis.set_major_formatter(lambda v, _: f"{v:+.0f}" if v else "0")
-    fig.texts.clear()
-    fig.text(0.26, 0.945, "More on pensions and interest, less on health, education and families",
-             fontsize=13, weight="bold", color=t["ink"], va="top")
-    fig.text(0.26, 0.885, f"Italy minus EU27, general government expenditure by function, {year}, percentage points of GDP",
-             fontsize=10, color=t["ink2"], va="top")
-    fig.text(0.26, 0.025, d["source"].format(datasets="gov_10a_exp, COFOG"), fontsize=8, color=t["muted"])
+    gap = gap.sort_values()                                # largest difference on top
+    fig, ax = _figure(5.6)
+    more, less = t["series"][1], t["series"][0]
+    rows = np.arange(len(gap))
+    ax.barh(rows, gap.to_numpy(), 0.62, color=[more if v > 0 else less for v in gap], zorder=3)
+    for r, v in zip(rows, gap):
+        ax.annotate(signed(v), (v, r), xytext=(6 if v >= 0 else -6, 0), textcoords="offset points",
+                    ha="left" if v >= 0 else "right", va="center", fontsize=9.5, color=t["ink2"])
+    ax.axvline(0, color=t["axis"], lw=1, zorder=4)
+    lo, hi = min(float(gap.min()), 0.0), max(float(gap.max()), 0.0)
+    ax.set_xlim(lo - 0.12 * (hi - lo), hi + 0.12 * (hi - lo))
+    ax.set_ylim(-0.6, len(gap) - 0.4)
+    ax.set_yticks(rows, gap.index)
+    ax.grid(False)
+    ax.tick_params(axis="x", labelbottom=False)            # every bar carries its value
+    ax.spines["bottom"].set_visible(False)
+    key = [Patch(facecolor=more, edgecolor="none", label="Italy spends more than the EU27"),
+           Patch(facecolor=less, edgecolor="none", label="Italy spends less")]
+    compose(fig, ax, t, "More on pensions and interest, less on health, education and families",
+            f"Italy minus EU27, general government expenditure by function (COFOG), {year}, percentage points of GDP",
+            d["source"].format(datasets="gov_10a_exp, COFOG"), key=key)
     return fig
 
 
 def fan_chart(t, d):
-    fig, axes = new_figure(t, ncols=2, sharey=True)
-    fig.subplots_adjust(right=0.93, wspace=0.22)
-    c = t["series"][0]
+    fig = plt.figure(figsize=(WIDTH, 5.4))
+    axes = [fig.add_axes([0.08, 0.12, 0.36, 0.6]), fig.add_axes([0.55, 0.12, 0.36, 0.6])]
+    c, start, d0 = t["series"][0], d["start_year"], 100 * d["d0"]
+    outer = _blend(c, t["surface"], t["band"][0])
+    inner = _blend(c, t["surface"], 1 - (1 - t["band"][0]) * (1 - t["band"][1]))
+    labels, probs, lo, hi = [], [], np.inf, -np.inf
     for ax, (name, fan) in zip(axes, d["fans"].items()):
         p = 100 * fan["percentiles"]
-        x = np.r_[d["start_year"], p.index.to_numpy()]
+        x = np.r_[start, p.index.to_numpy()]
 
-        def with_start(col):
-            return np.r_[100 * d["d0"], p[col].to_numpy()]
+        def path(col):
+            return np.r_[d0, p[col].to_numpy()]
 
-        band(ax, x, with_start("p5"), with_start("p95"), c, t["band"][0])
-        band(ax, x, with_start("p25"), with_start("p75"), c, t["band"][1])
-        ax.plot(x, with_start("p50"), color=c)
-        ax.axhline(100 * d["d0"], color=t["axis"], lw=1)
-        prob = float(fan["prob_higher_than_start"].iloc[-1])
-        ax.set_title(f"{name}\nP(debt in {x[-1]} above {d['start_year']}) = {prob:.0%}", loc="left", fontsize=10,
-                     color=t["ink2"])
-        ax.annotate(f"median\n{with_start('p50')[-1]:.0f}%", (x[-1], with_start("p50")[-1]), xytext=(6, 3),
-                    textcoords="offset points", ha="left", va="bottom", fontsize=9, color=t["ink2"], annotation_clip=False)
-        percent_axis(ax)
-    from matplotlib.patches import Patch
-    from matplotlib.lines import Line2D
-    axes[0].legend(handles=[Line2D([], [], color=c, label="median"), Patch(color=c, alpha=t["band"][1], lw=0, label="50% of paths"),
-                            Patch(color=c, alpha=t["band"][0], lw=0, label="90% of paths")], loc="lower left", ncol=3)
-    header(fig, t, "Debt ratio projections under alternative fiscal scenarios",
-           f"Stochastic debt projections, % of GDP: {d['n_paths']:,} paths with VAR(1) shocks to growth, inflation and rates",
-           d["source"].format(datasets="gov_10dd_edpt1, nama_10_gdp, irt_lt_mcby_a") + "; model in notebook 4, seed 20250101")
-    fig.subplots_adjust(top=0.72)
+        ax.fill_between(x, path("p5"), path("p95"), color=outer, lw=0, zorder=1)
+        ax.fill_between(x, path("p25"), path("p75"), color=inner, lw=0, zorder=2)
+        ax.axhline(d0, color=t["ink2"], lw=1.0, ls=(0, (1, 2.5)), zorder=3)
+        ax.plot(x, path("p50"), color=c, lw=2.4, zorder=4)
+        probs.append(float(fan["prob_higher_than_start"].iloc[-1]))
+        ax.set_title(name, loc="left", fontsize=10.5, fontweight="bold", color=t["ink"], pad=21)
+        ax.annotate(f"{probs[-1]:.0%} of paths end above the {start} level", (0, 1), xycoords="axes fraction",
+                    xytext=(0, 6), textcoords="offset points", ha="left", va="bottom", fontsize=9.5, color=t["ink2"])
+        ax.set_xlim(start - 0.3, x[-1] + 0.3)
+        ax.set_xticks(range(start + 1, int(x[-1]) + 1, 2))
+        lo, hi = min(lo, path("p5").min()), max(hi, path("p95").max())
+        labels.append((ax, [(x[-1], path("p50")[-1], f"Median {path('p50')[-1]:.0f}%", c)]))
+    for ax in axes:
+        ax.set_ylim(np.floor((lo - 5) / 10) * 10, np.ceil((hi + 5) / 10) * 10)
+        _percent(ax)
+    axes[1].tick_params(labelleft=False)
+    key = [Line2D([], [], color=c, lw=2.4, label="Median"),
+           Patch(facecolor=inner, edgecolor="none", label="Half of the paths"),
+           Patch(facecolor=outer, edgecolor="none", label="90% of the paths"),
+           Line2D([], [], color=t["ink2"], lw=1.0, ls=(0, (1, 2.5)), label=f"Debt in {start}")]
+    end = int(d["fans"][next(iter(d["fans"]))]["percentiles"].index.max())
+    compose(fig, axes, t, f"Gradual fiscal adjustment cuts the risk of higher debt in {end} from {probs[0]:.0%} to {probs[1]:.0%}",
+            f"Simulated general government debt, % of GDP: {d['n_paths']:,} paths with VAR(1) shocks to growth, "
+            "inflation and interest rates",
+            d["source"].format(datasets="gov_10dd_edpt1, nama_10_gdp, irt_lt_mcby_a") + "; model in notebook 4, seed 20250101",
+            key=key, gutter=_gutter(fig, [s for _, items in labels for *_, s, _ in items]), wspace=0.4, panel_lines=2)
+    for ax, items in labels:
+        direct_labels(ax, t, items)
     return fig
 
 
@@ -188,24 +269,33 @@ def load_spreads(official=True) -> dict:
 
 def spread_fundamentals(t, d):
     f = d["spread"].loc[2005:]
-    fig, ax = new_figure(t)
-    fig.subplots_adjust(right=0.97, bottom=0.14, top=0.76)
-    ax.bar(f.index, f["residual"], 0.7, color=t["series"][1], alpha=0.85, label="not explained by fundamentals", zorder=2)
-    ax.plot(f.index, f["actual"], color=t["series"][0], lw=2.2, marker="o", ms=4, label="BTP-Bund spread", zorder=3)
-    ax.plot(f.index, f["fundamental"], color=t["ink2"], lw=1.4, ls=(0, (4, 2)), label="explained by fundamentals", zorder=3)
-    ax.axhline(0, color=t["axis"], lw=1)
-    for year, text, above in ((2012, "euro crisis", True), (2018, "budget dispute", True), (2025, "below\nfundamentals", False)):
+    fig, ax = _figure(5.4)
+    c_spread, c_res = t["series"][0], t["series"][1]
+    first, last = int(f.index.min()), int(f.index.max())
+    ax.bar(f.index, f["residual"], 0.62, color=c_res, zorder=2)
+    ax.axhline(0, color=t["axis"], lw=1, zorder=1)
+    ax.plot(f.index, f["fundamental"], color=t["ink2"], lw=1.7, ls=(0, (4, 2)), zorder=3)
+    ax.plot(f.index, f["actual"], color=c_spread, lw=2.6, zorder=4)
+    for year, text in ((2012, "Euro-area crisis"), (2018, "Budget dispute")):
         if year in f.index:
-            y = max(f.loc[year, "actual"], f.loc[year, "fundamental"]) if above else f.loc[year, "actual"]
-            ax.annotate(text, (year, y), xytext=(0, 8 if above else -9), textcoords="offset points", ha="center",
-                        va="bottom" if above else "top", fontsize=8, color=t["ink2"])
-    ax.set_ylabel("percentage points")
-    ax.legend(loc="upper right", ncol=3, fontsize=8.5)
-    ax.set_ylim(min(-0.8, f["residual"].min() * 1.3), f["actual"].max() * 1.35)
-    header(fig, t, "Markets priced Italian debt above fundamentals in 2012 and 2018, below them now",
-           "10-year BTP-Bund spread (annual average) and the part explained by debt, primary balance, growth and common\n"
-           f"euro-area shocks; since 2009 each 100 points of GDP of debt add {d['slope']['estimate']:.1f} points of spread",
-           d["source"])
+            top = max(f.loc[year, "actual"], f.loc[year, "fundamental"])
+            ax.annotate(text, (year, top), xytext=(0, 9), textcoords="offset points", ha="center", va="bottom",
+                        fontsize=9, color=t["ink2"])
+    ax.set_xlim(first - 0.7, last + 0.7)
+    ax.set_xticks(range(first + (-first) % 5, last + 1, 5))
+    ax.set_ylim(min(-0.6, 1.4 * f["residual"].min()), 1.18 * max(f["actual"].max(), f["fundamental"].max()))
+    ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0f}".replace("-", MINUS)))
+    key = [Line2D([], [], color=c_spread, lw=2.6, label=f"BTP{DASH}Bund spread"),
+           Line2D([], [], color=t["ink2"], lw=1.7, ls=(0, (4, 2)), label="Explained by fundamentals"),
+           Patch(facecolor=c_res, edgecolor="none", label="Not explained by fundamentals")]
+    items = [(last, float(f.loc[last, "actual"]), f"Spread {f.loc[last, 'actual']:.1f}", c_spread),
+             (last, float(f.loc[last, "fundamental"]), f"Explained {f.loc[last, 'fundamental']:.1f}", t["ink2"])]
+    compose(fig, ax, t, "Markets priced Italian debt above fundamentals in 2012 and 2018, below them now",
+            f"10-year BTP{DASH}Bund spread, annual average, percentage points, and the part explained by fundamentals\n"
+            f"(debt, primary balance, growth, common euro-area shocks); since 2009, 100 points of debt add "
+            f"{d['slope']['estimate']:.1f} points of spread",
+            d["source"], key=key, gutter=_gutter(fig, [s for *_, s, _ in items]))
+    direct_labels(ax, t, items)
     return fig
 
 

@@ -28,12 +28,12 @@ Figures before 1995 come from AMECO and the IMF *Public Finances in Modern Histo
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/debt_ratio-dark.png">
-  <img alt="General government gross debt as a percentage of GDP. Italy ends 2025 at 136.7% and the EU27 at 81.5% in the October 2026 Eurostat notification. A dashed line shows the IMF projection for Italy." src="docs/figures/debt_ratio-light.png">
+  <img alt="General government gross debt as a percentage of GDP. Italy ends 2025 at 136.7% and the EU27 at 81.5% in the October 2026 Eurostat notification. A dashed line shows the IMF projection for Italy, and a dotted line the 60% reference value." src="docs/figures/debt_ratio-light.png">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/debt_decomposition-dark.png">
-  <img alt="Contributions of the primary balance, interest, real growth, inflation and stock-flow adjustments to changes in Italy's debt ratio, in percentage points of GDP. Diamonds mark the net change in each period." src="docs/figures/debt_decomposition-light.png">
+  <img alt="Contributions of the primary balance, interest, real growth, inflation and stock-flow adjustments to changes in Italy's debt ratio, in percentage points of GDP. Diamonds mark the net change in each period. Interest raised the ratio in every period, and primary surpluses offset it until 2019." src="docs/figures/debt_decomposition-light.png">
 </picture>
 
 <picture>
