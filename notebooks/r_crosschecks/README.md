@@ -21,4 +21,5 @@ Rscript notebooks/r_crosschecks/install_packages.R      # once: packages and the
 ```
 
 Then open the notebook in Visual Studio Code (extension *Jupyter*) or Jupyter and select the kernel **R**. Downloads are cached in
-`data/raw/r/` (ignored by Git). The notebook is published with the outputs of the September 2026 run on official data.
+`data/raw/r/` (ignored by Git). The notebook is published with the outputs of a December 2026 run on official data (second 2026 EDP notification of 21 October,
+`nama_10_gdp` updated on 9 December 2026), with nominal GDP in national currency (`CP_MNAC`) as in the Python package.

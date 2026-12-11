@@ -44,14 +44,15 @@ def panel_dataset(geos=ADVANCED_EU, official=True, refresh=False, seed=5) -> pd.
     if not official:
         return synthetic_panel(geos, seed=seed)
     edp = data.eurostat("gov_10dd_edpt1", refresh, geo=geos, unit="PC_GDP", sector="S13", na_item=["GD", "B9", "D41PAY"])
-    gdp = data.eurostat("nama_10_gdp", refresh, geo=geos, na_item="B1GQ", unit=["CLV_PCH_PRE", "CP_MEUR"])
+    # national currency (EUR at the irrevocable rate for euro members): see data.fiscal_dataset
+    gdp = data.eurostat("nama_10_gdp", refresh, geo=geos, na_item="B1GQ", unit=["CLV_PCH_PRE", "CP_MNAC"])
     yld = data.eurostat("irt_lt_mcby_a", refresh, geo=geos)
     fiscal = edp.pivot_table(index=["geo", "year"], columns="na_item", values="value") / 100
     macro = gdp.pivot_table(index=["geo", "year"], columns="unit", values="value")
     yields = yld.set_index(["geo", "year"])["value"].groupby(level=[0, 1]).last()
     panel = pd.DataFrame({"debt": fiscal["GD"], "balance": fiscal["B9"], "interest": fiscal["D41PAY"]})
     panel["primary_balance"] = panel["balance"] + panel["interest"]
-    panel = panel.join(pd.DataFrame({"real_growth": macro["CLV_PCH_PRE"] / 100, "nominal_gdp": macro["CP_MEUR"]}), how="left")
+    panel = panel.join(pd.DataFrame({"real_growth": macro["CLV_PCH_PRE"] / 100, "nominal_gdp": macro["CP_MNAC"]}), how="left")
     panel["yield"] = yields.reindex(panel.index)
     panel = panel.reset_index()
     panel["year"] = panel["year"].astype(int)

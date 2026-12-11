@@ -64,18 +64,26 @@ def replay(d0, effective_rate, real_growth, inflation, primary_balance, sfa):
 def counterfactual(fiscal: pd.DataFrame, start: int, **overrides) -> pd.Series:
     """Replay the observed debt path from `start` changing some components.
 
-    `overrides` maps column names (effective_rate, real_growth, inflation, primary_balance)
-    to scalars or Series; the observed stock-flow adjustments are kept. With no override
-    the observed path is reproduced exactly.
+    `overrides` maps component names (effective_rate, real_growth, inflation, primary_balance,
+    stock_flow_adjustment) to scalars or Series; a Series replaces the observed values in the
+    years of its index (a missing value there propagates, so data gaps stay visible) and leaves
+    the other years unchanged. Components that are not overridden, including the stock-flow
+    adjustments, keep their observed values. With no override the observed path is reproduced
+    exactly.
     """
     f = fiscal.sort_index()
     dec = debt_decomposition(f)
     window = f.loc[start + 1:]
     comps = {k: window[k].copy() for k in ("effective_rate", "real_growth", "inflation", "primary_balance")}
+    comps["stock_flow_adjustment"] = dec["stock-flow adjustment"].reindex(window.index)
     for name, value in overrides.items():
         if name not in comps:
             raise KeyError(f"unknown component {name}")
-        comps[name] = value.reindex(window.index) if isinstance(value, pd.Series) else pd.Series(float(value), index=window.index)
+        if isinstance(value, pd.Series):
+            covered = window.index.isin(value.index)
+            comps[name] = value.reindex(window.index).where(covered, comps[name])
+        else:
+            comps[name] = pd.Series(float(value), index=window.index)
     path = replay(f.loc[start, "debt"], comps["effective_rate"], comps["real_growth"], comps["inflation"],
-                  comps["primary_balance"], dec.loc[window.index, "stock-flow adjustment"])
+                  comps["primary_balance"], comps["stock_flow_adjustment"])
     return pd.Series(path, index=window.index, name="counterfactual debt")
