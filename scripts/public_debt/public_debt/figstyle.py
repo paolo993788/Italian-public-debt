@@ -214,16 +214,26 @@ def notebook_style(dpi: int = 110) -> None:
     mpl.rcParams.update(params)
 
 
-def headline(ax, title: str, subtitle: str | None = None) -> None:
+def headline(ax, title: str, subtitle: str | None = None, key: list | None = None, key_cols: int | None = None) -> None:
     """Bold takeaway title and a lighter subtitle (what is plotted, in which units), left-aligned above `ax`.
 
-    Both are artists of the axes, so constrained layout reserves room for them. Keep the subtitle to one line.
+    `key`, a list of labelled artists (lines, fills, bars), adds a colour key in one row (or in `key_cols` columns)
+    between the subtitle and the plot, so that the chart reads title, subtitle, key, plot, source. All are artists
+    of the axes, so constrained layout reserves room for them. Keep the subtitle to one line.
     """
-    pad = 8.0
+    lift = 0.0
+    if key:
+        legend = ax.legend(handles=key, loc="lower left", bbox_to_anchor=(0, 1), ncol=key_cols or len(key), frameon=False,
+                           borderaxespad=0.5, borderpad=0.0, handlelength=1.4, handletextpad=0.6, columnspacing=1.8,
+                           fontsize=9)
+        fig = ax.figure
+        fig.canvas.draw()
+        lift = legend.get_window_extent().height * 72.0 / fig.dpi + 0.5 * 9 + 6
+    pad = 8.0 + lift
     if subtitle:
-        ax.annotate(subtitle, (0, 1), xycoords="axes fraction", xytext=(0, 7), textcoords="offset points",
+        ax.annotate(subtitle, (0, 1), xycoords="axes fraction", xytext=(0, 7 + lift), textcoords="offset points",
                     ha="left", va="bottom", fontsize=9.5, color=NOTEBOOK["ink2"], annotation_clip=False)
-        pad = 7 + 9.5 * 1.3 + 6
+        pad = 7 + lift + 9.5 * 1.3 + 6
     ax.set_title(title, loc="left", fontsize=13, fontweight="bold", color=NOTEBOOK["ink"], pad=pad)
 
 
@@ -232,18 +242,24 @@ def figure_headline(fig, title: str) -> None:
     fig.suptitle(title, x=0.01, ha="left", fontsize=14, fontweight="bold", color=NOTEBOOK["ink"])
 
 
-def label_ends(ax, series: dict, colors: dict, fmt=None, min_gap: float = 12.0) -> None:
+def label_ends(ax, series: dict, colors: dict, fmt=None, min_gap: float = 12.0, leader: bool = False) -> None:
     """Direct labels at the right end of line series.
 
     `series` maps a name to a pandas Series; each label is a dot with a surface ring on the last point and the name
     (and, with `fmt`, the last value) in neutral ink. Labels are spread vertically to at least `min_gap` points.
+    With `leader`, labels sit a little further right, in the margin when the x axis ends at the last data point, and
+    a hairline links each label that had to move to the end of its line.
     """
     names = list(series)
     ends = [(series[n].index[-1], float(series[n].iloc[-1])) for n in names]
     offsets = label_offsets(ax, [y for _, y in ends], min_gap=min_gap)
+    dx = 16.0 if leader else 6.0
     for name, (x, y), dy in zip(names, ends, offsets):
         text = name if fmt is None else f"{name}  {fmt(y)}"
-        end_label(ax, NOTEBOOK, x, y, text, colors[name], dy=dy)
+        if leader and abs(dy) >= 1.0:
+            ax.annotate("", (x, y), xytext=(dx - 2, dy), textcoords="offset points", annotation_clip=False,
+                        arrowprops={"arrowstyle": "-", "color": NOTEBOOK["muted"], "lw": 0.7, "shrinkA": 0, "shrinkB": 4.5})
+        end_label(ax, NOTEBOOK, x, y, text, colors[name], dy=dy, dx=dx)
 
 
 def label_bar_segments(ax, bars, values, fmt, min_value: float) -> None:

@@ -127,6 +127,20 @@ def cumulative_primary_balance(primary_balance: pd.DataFrame, start: int, end: i
     return out.sort_values("cumulative primary balance")
 
 
+def comparable_median(panel: pd.DataFrame, breaks: dict, start: int, end: int, exclude=()) -> pd.Series:
+    """Year-by-year median over `start`..`end` of a years x countries panel, across the countries
+    without a change of perimeter after `start` (the rule of `cumulative_primary_balance`), leaving
+    out `exclude`.
+
+    The result keeps the units of the panel; `attrs["countries"]` lists the countries used.
+    """
+    countries = [c for c in panel.columns
+                 if c not in exclude and not any(b > start for b in breaks.get(c, []))]
+    out = panel.loc[start:end, countries].median(axis=1).rename("median of comparable countries")
+    out.attrs["countries"] = countries
+    return out
+
+
 def below_the_line(transactions: pd.DataFrame, instruments: dict | None = None) -> pd.DataFrame:
     """Effect on the debt of the government's financial transactions in some instruments, EUR billion.
 

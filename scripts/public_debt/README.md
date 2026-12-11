@@ -77,7 +77,7 @@ The README charts are drawn by `python -m public_debt.readme_figures` (official 
 
 ## Verification
 
-Run `python -m pytest tests/public_debt` (41 tests, about 10 seconds):
+Run `python -m pytest tests/public_debt` (47 tests, about 10 seconds):
 
 | Check | Tolerance |
 | --- | --- |
@@ -96,6 +96,10 @@ Run `python -m pytest tests/public_debt` (41 tests, about 10 seconds):
 | Long-run decomposition closes the identity, the replay reproduces the observed path, era sums equal the annual sums; the interest-growth differential and the real effective rate are zero in limiting cases | $10^{-12}$ to $10^{-9}$ |
 | Counterfactual with $i = \gamma$, no primary balance and no stock-flow adjustment keeps the ratio constant; a partial override equals the full override over the same years, and a missing value in an override propagates | relative $10^{-12}$; exact |
 | Coverage breaks found only for same-direction jumps; cumulative primary balances ranked and flagged; below-the-line signs for debt and non-debt instruments | exact; relative $10^{-6}$ |
+| Debt-stabilising primary balance equals the snowball and its gap to the actual balance equals the stock-flow adjustment minus the change in the ratio; at the stabilising level the gap is zero and the replay keeps the ratio constant | $10^{-14}$ to $10^{-15}$; relative $10^{-12}$ |
+| Carrying a counterfactual forward with the observed changes keeps a constant distance $D$ from the observed ratio and equals the replay whose primary balance is lower by $D(i_t - \gamma_t)/(1 + \gamma_t)$ | relative $10^{-12}$ |
+| Peers' median uses the same coverage rule as the ranking of cumulative primary balances | exact |
+| Chart layout: the colour key sits between the subtitle and the plot; end labels do not overlap and displaced labels are linked to their lines | exact (rendered positions) |
 | Fiscal reaction by regime recovers known responses (0 and 0.05) from simulated data | 0.01 (sampling error) |
 | Within estimator equals the dummy-variable regression, with and without year effects; entity and year effects reproduce the fitted values | relative $10^{-9}$, absolute $10^{-10}$ |
 | Driscoll-Kraay (zero lags) and cluster-robust standard errors against direct formulas | relative $10^{-10}$ |
