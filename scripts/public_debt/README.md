@@ -77,7 +77,7 @@ The README charts are drawn by `python -m public_debt.readme_figures` (official 
 
 ## Verification
 
-Run `python -m pytest tests/public_debt` (47 tests, about 10 seconds):
+Run `python -m pytest tests/public_debt` (50 tests, about 15 seconds):
 
 | Check | Tolerance |
 | --- | --- |
@@ -100,6 +100,8 @@ Run `python -m pytest tests/public_debt` (47 tests, about 10 seconds):
 | Carrying a counterfactual forward with the observed changes keeps a constant distance $D$ from the observed ratio and equals the replay whose primary balance is lower by $D(i_t - \gamma_t)/(1 + \gamma_t)$ | relative $10^{-12}$ |
 | Peers' median uses the same coverage rule as the ranking of cumulative primary balances | exact |
 | Chart layout: the colour key sits between the subtitle and the plot; end labels do not overlap and displaced labels are linked to their lines | exact (rendered positions) |
+| Palette: every categorical colour within the lightness band of its mode, with chroma of at least 0.10 and contrast of at least 3:1; neighbours separated by OKLab ΔE of at least 15 (normal vision) and 8 (simulated protanopia and deuteranopia) | exact thresholds |
+| README layout: title, subtitle, key, plot and source in reading order on one left edge, the label margin kept free; the five README figures draw on synthetic data without text overflowing the canvas | 3 pixels; exact |
 | Fiscal reaction by regime recovers known responses (0 and 0.05) from simulated data | 0.01 (sampling error) |
 | Within estimator equals the dummy-variable regression, with and without year effects; entity and year effects reproduce the fitted values | relative $10^{-9}$, absolute $10^{-10}$ |
 | Driscoll-Kraay (zero lags) and cluster-robust standard errors against direct formulas | relative $10^{-10}$ |
