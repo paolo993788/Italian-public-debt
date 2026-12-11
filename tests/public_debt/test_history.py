@@ -105,6 +105,19 @@ def test_cumulative_primary_balance_ranks_and_flags_coverage_changes():
     assert not bool(out.loc["C", "coverage change"])     # a break in the first year: the whole window is comparable
 
 
+def test_comparable_median_uses_the_same_rule_as_the_ranking():
+    years = pd.RangeIndex(1970, 1976, name="year")
+    panel = pd.DataFrame({"A": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "B": [3.0] * 6, "C": [50.0] * 6, "D": [100.0] * 6,
+                          "E": [-100.0] * 6}, index=years)
+    breaks = {"A": [1960], "D": [1973], "E": [1971]}    # D changes perimeter inside the window, E in its first year
+    med = history.comparable_median(panel, breaks, 1971, 1974, exclude=("C",))
+    assert med.attrs["countries"] == ["A", "B", "E"]
+    assert list(med.index) == [1971, 1972, 1973, 1974]
+    np.testing.assert_array_equal(med.to_numpy(), [2.0, 3.0, 3.0, 3.0])
+    ranking = history.cumulative_primary_balance(panel, 1971, 1974, breaks=breaks)
+    assert set(ranking.index[~ranking["coverage change"]]) - {"C"} == set(med.attrs["countries"])
+
+
 def test_below_the_line_signs_and_debt_instruments():
     rows = [("F7", "ASS", 2020, 1000.0), ("F7", "LIAB", 2020, -500.0),     # derivative payments raise debt
             ("F4", "ASS", 2020, 2000.0), ("F4", "LIAB", 2020, 3000.0),     # loans received are debt, not below the line

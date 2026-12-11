@@ -53,6 +53,34 @@ def stabilising_primary_balance(debt, effective_rate, real_growth, inflation):
     return np.asarray(debt) * (np.asarray(effective_rate) - gamma) / (1 + gamma)
 
 
+def primary_balance_gap(fiscal: pd.DataFrame) -> pd.DataFrame:
+    """Primary balance, debt-stabilising primary balance and the gap between them (fractions of GDP).
+
+    The stabilising balance of year t uses the debt ratio of t-1, pb*_t = d_{t-1} (i_t - gamma_t) / (1 + gamma_t),
+    which is the snowball term of `debt_decomposition`. By the identity the gap pb_t - pb*_t equals
+    sfa_t - (d_t - d_{t-1}): a positive gap lowers the debt ratio and a negative gap raises it, before
+    stock-flow adjustments.
+    """
+    f = fiscal.sort_index()
+    stab = stabilising_primary_balance(f["debt"].shift(1), f["effective_rate"], f["real_growth"], f["inflation"])
+    out = pd.DataFrame({"primary balance": f["primary_balance"], "debt-stabilising primary balance": stab}, index=f.index)
+    out["gap"] = out["primary balance"] - out["debt-stabilising primary balance"]
+    return out.dropna()
+
+
+def carry_forward(path: pd.Series, observed: pd.Series, last: int) -> pd.Series:
+    """Extend a counterfactual debt path beyond `last` with the observed changes in the debt ratio.
+
+    After `last` the path keeps the distance from the observed ratio that it had in `last`:
+    d'_t = d_t - (d_last - d'_last). By the identity this is the replay in which the primary balance is
+    lower than the observed one by (d_last - d'_last)(i_t - gamma_t)/(1 + gamma_t), the saving on interest
+    net of growth on the smaller debt, with everything else as observed: the smaller debt is kept, and the
+    saving is not used to reduce it further.
+    """
+    distance = observed.loc[last] - path.loc[last]
+    return pd.concat([path.loc[:last], observed.loc[last + 1:] - distance])
+
+
 def replay(d0, effective_rate, real_growth, inflation, primary_balance, sfa):
     """Debt ratio path implied by the identity for given component paths (counterfactuals)."""
     d = [float(d0)]
