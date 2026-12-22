@@ -188,6 +188,19 @@ def fiscal_dataset(geo="IT", refresh=False) -> pd.DataFrame:
     return out
 
 
+def real_growth(geos=PEERS, refresh=False) -> pd.DataFrame:
+    """Real GDP growth by year and country (decimals), over the whole span of the national accounts.
+
+    `fiscal_dataset` starts with the debt series, which for the EU27 is four years later than its growth series.
+    """
+    out = pd.DataFrame({geo: _series(eurostat("nama_10_gdp", refresh, geo=geo, na_item="B1GQ"), unit="CLV_PCH_PRE") / 100
+                        for geo in geos})
+    out.index = out.index.astype(int)
+    out.index.name = "year"
+    out.attrs["source"] = "Eurostat nama_10_gdp"
+    return out
+
+
 def government_accounts(geos=PEERS, refresh=False) -> pd.DataFrame:
     """Revenue and expenditure items of general government, % of GDP (long format: geo, item, year, value)."""
     frame = eurostat("gov_10a_main", refresh, geo=list(geos), unit="PC_GDP", sector="S13")

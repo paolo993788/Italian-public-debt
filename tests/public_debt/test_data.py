@@ -56,6 +56,17 @@ def test_fiscal_dataset_measures_growth_in_national_currency(tmp_path, monkeypat
     assert f.loc[1996, "inflation"] == pytest.approx(1.058 / 1.013 - 1)
 
 
+def test_real_growth_covers_the_years_without_debt_data(tmp_path, monkeypatch):
+    monkeypatch.setenv("PUBLIC_DEBT_DATA_DIR", str(tmp_path))
+    for geo, years, values in (("IT", ["1996", "1997"], {0: 1.3, 1: 1.9}), ("DE", ["1995", "1996", "1997"], {0: 1.5, 1: 1.0, 2: 1.9})):
+        doc = jsonstat(["unit", "na_item", "geo", "time"], [1, 1, 1, len(years)], [["CLV_PCH_PRE"], ["B1GQ"], [geo], years], values)
+        data.eurostat_cache_path("nama_10_gdp", geo=geo, na_item="B1GQ").write_text(json.dumps(doc))
+    growth = data.real_growth(("IT", "DE"))
+    assert list(growth.index) == [1995, 1996, 1997] and list(growth.columns) == ["IT", "DE"]
+    assert np.isnan(growth.loc[1995, "IT"]) and growth.loc[1995, "DE"] == pytest.approx(0.015)
+    assert growth.loc[1997, "IT"] == pytest.approx(0.019)
+
+
 def test_imf_series_from_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("PUBLIC_DEBT_DATA_DIR", str(tmp_path))
     payload = {"values": {"GGXWDG_NGDP": {"ITA": {"1980": 55.0, "1981": 58.5}}}, "api": {"version": "1"}}
