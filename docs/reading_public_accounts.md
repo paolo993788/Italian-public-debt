@@ -1,11 +1,13 @@
 # How to read Italy's public accounts
 
+<div align="justify">
+
 A practical guide to the documents, definitions and data needed to analyse the Italian State budget, the general government accounts and the public debt. Notebook [`02_state_budget_analysis.ipynb`](../notebooks/public_accounts/02_state_budget_analysis.ipynb) applies it to the data.
 
 ## 1. Two perimeters, two accounting bases
 
 | | State budget (*bilancio dello Stato*) | General government account (*conto consolidato delle Amministrazioni pubbliche*) |
-| --- | --- | --- |
+| :--- | :--- | :--- |
 | Producer | Ministry of Economy and Finance, State General Accounting Department (MEF-RGS) | ISTAT, under the European System of Accounts (ESA 2010) |
 | Coverage | Central State only | General government, sector S13: central government (S1311), local government (S1313), social security funds (S1314) |
 | Basis | Financial: legal commitments (*competenza*) and cash (*cassa*) | Economic accrual: transactions recorded when economic value is created or rights and obligations arise |
@@ -28,9 +30,9 @@ The **Maastricht debt** (gross, consolidated within general government, at nomin
 
 With debt ratio $d$, effective interest rate $i$, nominal growth $\gamma$, primary balance $pb$ and stock-flow adjustment $sfa$:
 
-$$d_t - d_{t-1} = -pb_t + d_{t-1}\frac{i_t - \gamma_t}{1+\gamma_t} + sfa_t, \qquad pb^* = d\,\frac{i-\gamma}{1+\gamma}$$
+$$d_t - d_{t-1} = -pb_t + d_{t-1}\frac{i_t - \gamma_t}{1+\gamma_t} + sfa_t, \qquad pb^\ast = d\thinspace\frac{i-\gamma}{1+\gamma}$$
 
-$pb^*$ is the primary balance that stabilises the ratio. When interest rates exceed nominal growth, a primary surplus is needed just to keep the ratio constant; the higher the debt, the larger it is.
+$pb^\ast$ is the primary balance that stabilises the ratio. When interest rates exceed nominal growth, a primary surplus is needed just to keep the ratio constant; the higher the debt, the larger it is.
 
 ## 4. The budget cycle
 
@@ -41,7 +43,7 @@ $pb^*$ is the primary balance that stabilises the ratio. When interest rates exc
 ## 5. Where the data are
 
 | Source | What | Access |
-| --- | --- | --- |
+| :--- | :--- | :--- |
 | ISTAT | General government quarterly and annual accounts, EDP notifications | istat.it, esploradati.istat.it (SDMX) |
 | Bank of Italy | Debt, borrowing requirement, holders of the debt, average cost and maturity | Base Dati Statistica (BDS), statistical supplements |
 | MEF-RGS | State budget, *Rendiconto*, Treasury cash account, OpenBDAP open data; Public Debt Department (issuance, average life of bonds) | mef.gov.it, rgs.mef.gov.it, dt.mef.gov.it |
@@ -72,7 +74,7 @@ $pb^*$ is the primary balance that stabilises the ratio. When interest rates exc
 ## 8. Glossary
 
 | Italian | English |
-| --- | --- |
+| :--- | :--- |
 | Indebitamento netto | Net borrowing (deficit, B9) |
 | Avanzo/disavanzo primario | Primary surplus/deficit |
 | Saldo strutturale | Structural balance |
@@ -87,3 +89,5 @@ $pb^*$ is the primary balance that stabilises the ratio. When interest rates exc
 | Cuneo fiscale | Tax wedge on labour |
 | Spending review | Spending review |
 | Aggiustamento stock-flussi | Stock-flow adjustment |
+
+</div>
