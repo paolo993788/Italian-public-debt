@@ -92,7 +92,8 @@ def test_ameco_from_cached_archive(tmp_path, monkeypatch):
     deflator, debt = "3.1.0.0.PVGD", "1.0.319.0.UDGG"
     text = ("CODE;COUNTRY;SUB-CHAPTER;TITLE;UNIT;1960;1961;1962;\n"
             f"ITA.{deflator};Italy;x;Price deflator GDP;(2015 = 100);10.0;NA      ;12.1;\n"
-            f"FRA.{deflator};France;x;Price deflator GDP;(2015 = 100);20.0;21.0;22.0;\n")
+            f"FRA.{deflator};France;x;Price deflator GDP;(2015 = 100);20.0;21.0;22.0;\n"
+            f"ITA.{deflator}2;Italy;x;Another series whose code has the same beginning;-;1.0;2.0;3.0;\n")
     other = f"CODE;COUNTRY;SUB-CHAPTER;TITLE;UNIT;1960;1961;1962;\nITA.{debt};Italy;x;Debt;% of GDP;30.5;31.0;NA;\n"
     with zipfile.ZipFile(data.cache_dir("ameco") / "ameco0.zip", "w") as archive:
         archive.writestr("AMECO6.TXT", text.encode("latin-1"))

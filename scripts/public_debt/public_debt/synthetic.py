@@ -51,16 +51,15 @@ def fiscal_dataset(first=1995, last=2024, seed=5) -> pd.DataFrame:
 def government_accounts(geos=PEERS, first=1995, last=2024, seed=6) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
     rows = []
+    years = range(first, last + 1)
     for geo in geos:
         shift = rng.normal(0, 2.0)
+        values = {}
         for item, level in MAIN_ITEMS.items():
-            base = level * (1 + 0.08 * rng.standard_normal())
-            for year in range(first, last + 1):
-                rows.append((geo, item, year, max(base + 0.3 * rng.standard_normal() + (shift if item in ("TE", "TR") else 0), 0)))
-        for year in range(first, last + 1):
-            te = next(r[3] for r in rows if r[0] == geo and r[1] == "TE" and r[2] == year)
-            tr = next(r[3] for r in rows if r[0] == geo and r[1] == "TR" and r[2] == year)
-            rows.append((geo, "B9", year, tr - te))
+            base = level * (1 + 0.08 * rng.standard_normal()) + 0.3 * rng.standard_normal(len(years))
+            values[item] = np.maximum(base + (shift if item in ("TE", "TR") else 0.0), 0.0)
+        values["B9"] = values["TR"] - values["TE"]
+        rows += [(geo, item, year, value) for item, series in values.items() for year, value in zip(years, series)]
     out = pd.DataFrame(rows, columns=["geo", "item", "year", "value"])
     out.attrs["source"] = LABEL
     return out

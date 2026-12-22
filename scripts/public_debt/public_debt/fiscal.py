@@ -17,20 +17,27 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from scipy import sparse
-from scipy.sparse.linalg import spsolve
 from scipy import stats
+from scipy.linalg import solveh_banded
 
 SEMI_ELASTICITY_ITALY = 0.55
 
 
 def hp_filter(y, lam=100.0):
-    """Hodrick-Prescott trend: argmin sum (y - tau)^2 + lam sum (second difference of tau)^2."""
+    """Hodrick-Prescott trend: argmin sum (y - tau)^2 + lam sum (second difference of tau)^2.
+
+    The first-order condition (I + lam D'D) tau = y, with D the second-difference matrix, is a
+    positive definite system with five diagonals, solved in linear time.
+    """
     y = np.asarray(y, dtype=float)
-    n = y.size
-    D = sparse.diags([np.ones(n - 2), -2 * np.ones(n - 2), np.ones(n - 2)], [0, 1, 2], shape=(n - 2, n))
-    trend = spsolve((sparse.eye(n) + lam * (D.T @ D)).tocsc(), y)
-    return trend
+    if y.size < 3:
+        raise ValueError("the Hodrick-Prescott filter needs at least three observations")
+    rows = np.ones(y.size - 2)                                      # each row of D is (1, -2, 1)
+    bands = np.zeros((3, y.size))                                   # upper diagonals of I + lam D'D
+    bands[2] = 1.0 + lam * np.convolve(rows, [1.0, 4.0, 1.0])
+    bands[1, 1:] = lam * np.convolve(rows, [-2.0, -2.0])
+    bands[0, 2:] = lam * rows
+    return solveh_banded(bands, y)
 
 
 def output_gap(real_gdp: pd.Series, lam=100.0) -> pd.Series:

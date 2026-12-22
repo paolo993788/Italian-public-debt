@@ -13,6 +13,11 @@ def test_hp_filter_limits():
     np.testing.assert_allclose(fiscal.hp_filter(line, 1600.0), line, atol=1e-9)   # a line is its own trend
     y = np.random.default_rng(0).standard_normal(30)
     np.testing.assert_allclose(fiscal.hp_filter(y, 1e-10), y, atol=1e-8)        # lambda -> 0: no smoothing
+    for n in (3, 4, 30):                                                         # dense solution of the same system
+        D = np.diff(np.eye(n), n=2, axis=0)
+        np.testing.assert_allclose(fiscal.hp_filter(y[:n]), np.linalg.solve(np.eye(n) + 100.0 * D.T @ D, y[:n]), atol=1e-12)
+    with pytest.raises(ValueError, match="three observations"):
+        fiscal.hp_filter(y[:2])
 
 
 def test_ols_matches_lstsq_and_newey_west_zero_lag_is_white():
