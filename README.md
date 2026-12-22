@@ -54,7 +54,7 @@ The [chronology of fiscal episodes](docs/fiscal_mismanagement_chronology.md) doc
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/debt_fan_chart-dark.png">
-  <img alt="Two fan charts of simulated debt to 2035. With no policy change the median is 136% of GDP, nine paths in ten lie between 104% and 177%, and 49% of paths end above the 2025 ratio. With the primary balance improving by 0.5 points of GDP a year for seven years the median is 111%, nine paths in ten lie between 80% and 150%, and 13% of paths end above the 2025 ratio." src="docs/figures/debt_fan_chart-light.png">
+  <img alt="Two fan charts of simulated debt to 2035. With no policy change the median is 136% of GDP, nine paths in ten lie between 104% and 177%, and 49% of paths end above the 2025 ratio. With the primary balance improving by 0.5 points of GDP a year for seven years the median is 111%, nine paths in ten lie between 81% and 150%, and 13% of paths end above the 2025 ratio." src="docs/figures/debt_fan_chart-light.png">
 </picture>
 
 The charts are drawn by `python -m public_debt.readme_figures` with the same data, model and seeds as the notebooks (light and dark variants in `docs/figures/`), from the source files listed in the [input manifest](docs/figures/source-sha256.txt). The fan chart is a model-based simulation, and the IMF series in the first chart is a separate projection.
