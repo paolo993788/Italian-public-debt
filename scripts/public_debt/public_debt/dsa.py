@@ -1,8 +1,11 @@
 """Debt sustainability analysis: scenarios, projections, fan charts and fiscal rules.
 
 Scenario paths are annual and expressed in decimals (growth, inflation, market rate)
-or fractions of GDP (primary balance, stock-flow adjustment). The heavy lifting
-(Monte Carlo fan charts and adjustment grids) is done by the C++ engine.
+or fractions of GDP (primary balance, stock-flow adjustment). The C++ engine runs the
+simulations. The debt ratio of a simulated path is linear in the primary balance, so one
+simulation gives the outcome of every adjustment plan: the probability attached to a plan
+(`adjustment_grid`) and the smallest plan that reaches a given probability
+(`required_adjustment`).
 """
 
 from __future__ import annotations
@@ -14,6 +17,9 @@ import pandas as pd
 
 from . import require_cpp
 from .var import VAR1
+
+PATHS = ("growth", "inflation", "market_rate", "primary_balance", "sfa")
+PERCENTILES = (5, 10, 25, 50, 75, 90, 95)
 
 
 @dataclass(frozen=True)
@@ -44,12 +50,11 @@ class Scenario:
         steps = annual_step * np.minimum(np.arange(1, len(self.years) + 1), years_of_adjustment)
         return self.shifted(primary_balance=steps)
 
-    def arrays(self):
-        return [np.asarray(getattr(self, k), dtype=float) for k in ("growth", "inflation", "market_rate", "primary_balance", "sfa")]
+    def arrays(self) -> list:
+        return [np.asarray(getattr(self, k), dtype=float) for k in PATHS]
 
     def to_frame(self) -> pd.DataFrame:
-        return pd.DataFrame({k: getattr(self, k) for k in ("growth", "inflation", "market_rate", "primary_balance", "sfa")},
-                            index=pd.Index(self.years, name="year"))
+        return pd.DataFrame({k: getattr(self, k) for k in PATHS}, index=pd.Index(self.years, name="year"))
 
 
 def project(d0, i0, refinancing_share, scenario: Scenario) -> pd.DataFrame:
@@ -62,32 +67,77 @@ def project(d0, i0, refinancing_share, scenario: Scenario) -> pd.DataFrame:
     return frame
 
 
+def _simulation(d0, i0, refinancing_share, scenario: Scenario, var: VAR1, u0, epsilon, rho, sigma_pb) -> tuple:
+    """Arguments shared by the simulations of the C++ engine."""
+    u0 = np.zeros(3) if u0 is None else np.asarray(u0, dtype=float)
+    return (d0, i0, refinancing_share, *scenario.arrays(), var.A, var.residuals, u0, epsilon, rho, sigma_pb)
+
+
+def _row_percentiles(values, q) -> np.ndarray:
+    """np.percentile(values, q, axis=1).T from fully sorted rows, faster than its partial sorts."""
+    ordered = np.sort(values, axis=1)
+    last = values.shape[1] - 1
+    position = np.asarray(q, dtype=float) / 100 * last
+    low = np.floor(position).astype(int)
+    below, above = ordered[:, low], ordered[:, np.minimum(low + 1, last)]
+    return below + (position - low) * (above - below)
+
+
 def stochastic(d0, i0, refinancing_share, scenario: Scenario, var: VAR1, u0=None, epsilon=0.5, rho=0.0, sigma_pb=0.0,
                n_paths=100_000, seed=12345, n_threads=0) -> dict:
-    """Fan chart of the debt ratio: percentiles by year and probability of a higher debt ratio."""
-    core = require_cpp()
-    u0 = np.zeros(3) if u0 is None else np.asarray(u0, dtype=float)
-    out = core.stochastic_dsa(d0, i0, refinancing_share, *scenario.arrays(), var.A, var.residuals, u0, epsilon, rho,
-                              sigma_pb, n_paths, seed, n_threads)
-    debt = out["debt"]
-    pct = pd.DataFrame(np.percentile(debt, [5, 10, 25, 50, 75, 90, 95], axis=0).T, index=pd.Index(scenario.years, name="year"),
-                       columns=["p5", "p10", "p25", "p50", "p75", "p90", "p95"])
-    return {"paths": debt, "interest": out["interest"], "percentiles": pct,
-            "prob_higher_than_start": pd.Series((debt > d0).mean(axis=0), index=pct.index)}
+    """Fan chart of the debt ratio: paths (n_paths x years), percentiles by year and probability of a debt
+    ratio above the starting one."""
+    out = require_cpp().stochastic_dsa(*_simulation(d0, i0, refinancing_share, scenario, var, u0, epsilon, rho, sigma_pb),
+                                       n_paths, seed, n_threads)
+    debt, years = out["debt"], pd.Index(scenario.years, name="year")
+    return {"paths": debt.T, "interest": out["interest"].T,
+            "percentiles": pd.DataFrame(_row_percentiles(debt, PERCENTILES), index=years,
+                                        columns=[f"p{q}" for q in PERCENTILES]),
+            "prob_higher_than_start": pd.Series((debt > d0).mean(axis=1), index=years)}
+
+
+def _plan_outcomes(d0, i0, refinancing_share, scenario, var, adjustment_years, reference_year, target_year, u0, epsilon,
+                   rho, sigma_pb, n_paths, seed) -> tuple:
+    """Excess debt and slope of each path: under an annual step x the ratio of `target_year` is above the
+    reference (the ratio of `reference_year` on the same path, or d0 if None) when excess > x slope."""
+    years = list(scenario.years)
+    reference = -1 if reference_year is None else years.index(reference_year)
+    return require_cpp().adjustment_paths(
+        *_simulation(d0, i0, refinancing_share, scenario, var, u0, epsilon, rho, sigma_pb),
+        [int(y) for y in adjustment_years], reference, years.index(target_year), n_paths, seed, 0)
 
 
 def adjustment_grid(d0, i0, refinancing_share, scenario: Scenario, var: VAR1, annual_steps, adjustment_years,
-                    reference_year, target_year, u0=None, epsilon=0.5, rho=0.0, sigma_pb=0.0, n_paths=20_000, seed=12345):
-    """Probability that debt in `target_year` exceeds debt in `reference_year` for each adjustment plan."""
-    core = require_cpp()
-    years = list(scenario.years)
-    ref = -1 if reference_year is None else years.index(reference_year)
-    u0 = np.zeros(3) if u0 is None else np.asarray(u0, dtype=float)
-    grid = core.adjustment_grid(d0, i0, refinancing_share, *scenario.arrays(), var.A, var.residuals, u0, epsilon, rho,
-                                sigma_pb, np.asarray(annual_steps, dtype=float), [int(y) for y in adjustment_years], ref,
-                                years.index(target_year), n_paths, seed, 0)
+                    reference_year, target_year, u0=None, epsilon=0.5, rho=0.0, sigma_pb=0.0, n_paths=20_000,
+                    seed=12345) -> pd.DataFrame:
+    """Probability that debt in `target_year` exceeds debt in `reference_year` (the starting ratio if None) when
+    the primary balance improves by `annual_steps` a year for `adjustment_years` years."""
+    excess, slopes = _plan_outcomes(d0, i0, refinancing_share, scenario, var, adjustment_years, reference_year,
+                                    target_year, u0, epsilon, rho, sigma_pb, n_paths, seed)
+    grid = [[np.count_nonzero(excess > step * slope) / n_paths for slope in slopes] for step in annual_steps]
     return pd.DataFrame(grid, index=pd.Index(annual_steps, name="annual improvement of the primary balance"),
                         columns=pd.Index(adjustment_years, name="years of adjustment"))
+
+
+def required_adjustment(d0, i0, refinancing_share, scenario: Scenario, var: VAR1, adjustment_years, reference_year,
+                        target_year, probability=0.30, u0=None, epsilon=0.5, rho=0.0, sigma_pb=0.0, n_paths=20_000,
+                        seed=12345) -> pd.Series:
+    """Smallest annual improvement of the primary balance, by length of the plan, with which debt in `target_year`
+    exceeds debt in `reference_year` with at most the given probability.
+
+    A path crosses the reference at the step excess / slope, so the answer is a quantile of this ratio and
+    needs no search over a grid. It is negative if the scenario meets the criterion with room to spare.
+    """
+    if not 0 < probability < 1:
+        raise ValueError("probability must lie between 0 and 1")
+    excess, slopes = _plan_outcomes(d0, i0, refinancing_share, scenario, var, adjustment_years, reference_year,
+                                    target_year, u0, epsilon, rho, sigma_pb, n_paths, seed)
+    if not (slopes > 0).all():
+        raise ValueError("on some paths a larger adjustment does not lower debt relative to the reference year")
+    allowed = int(np.floor(probability * n_paths + 1e-9))      # paths that may end above the reference
+    rank = n_paths - allowed - 1
+    steps = [np.partition(excess / slope, rank)[rank] for slope in slopes]
+    return pd.Series(steps, index=pd.Index(adjustment_years, name="years of adjustment"), name="required annual improvement")
 
 
 def with_fiscal_multiplier(scenario: Scenario, annual_step, years_of_adjustment, multiplier=0.8, gap_persistence=0.5,
@@ -98,16 +148,12 @@ def with_fiscal_multiplier(scenario: Scenario, annual_step, years_of_adjustment,
     closes at rate (1 - gap_persistence). Growth falls by the change in the gap and
     automatic stabilisers give back epsilon * gap of the primary balance.
     """
-    n = len(scenario.years)
-    tightening = annual_step * (np.arange(1, n + 1) <= years_of_adjustment)
-    gap = np.zeros(n)
-    prev = 0.0
-    for t in range(n):
-        gap[t] = gap_persistence * prev - multiplier * tightening[t]
-        prev = gap[t]
-    growth_change = np.diff(np.r_[0.0, gap])
+    tightening = annual_step * (np.arange(1, len(scenario.years) + 1) <= years_of_adjustment)
+    gap = np.zeros(len(tightening) + 1)                        # gap[0] = 0: closed before the first year
+    for t, step in enumerate(tightening, start=1):
+        gap[t] = gap_persistence * gap[t - 1] - multiplier * step
     adjusted = scenario.with_adjustment(annual_step, years_of_adjustment)
-    return adjusted.shifted(growth=growth_change, primary_balance=epsilon * gap)
+    return adjusted.shifted(growth=np.diff(gap), primary_balance=epsilon * gap[1:])
 
 
 def eu_rules_check(projection: pd.DataFrame, start_debt, adjustment_end_year) -> pd.Series:

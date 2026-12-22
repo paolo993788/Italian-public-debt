@@ -19,6 +19,13 @@
 // semi-elasticity epsilon) and, optionally, to the debt level (fiscal
 // reaction rho):
 //     pb_t = pb_base_t + epsilon (g_t - g_base_t) + rho (d_{t-1} - d_0) + sigma_pb z_t.
+//
+// On a simulated path the debt ratio is therefore a linear recursion,
+//     d_t = m_t d_{t-1} + c_t,   m_t = (1 + i_t) / ((1 + g_t)(1 + pi_t)) - rho,
+// where m_t and c_t depend on the shocks but not on the debt. A plan that
+// improves the primary balance by x a year for n years lowers c_t by
+// x min(t, n), so d_t falls by x S_t with S_t = m_t S_{t-1} + min(t, n) and
+// S_0 = 0: one simulation gives the outcome of every plan (adjustment_paths).
 #pragma once
 
 #include <algorithm>
@@ -55,7 +62,8 @@ inline double step_debt(double d_prev, double i, double g, double pi, double pb,
 
 inline Projection project(double d0, double i0, double refinancing_share, const Baseline& b) {
     b.validate();
-    if (!(refinancing_share >= 0.0 && refinancing_share <= 1.0)) throw std::invalid_argument("refinancing share must lie in [0, 1]");
+    if (!(refinancing_share >= 0.0 && refinancing_share <= 1.0))
+        throw std::invalid_argument("refinancing share must lie in [0, 1]");
     Projection p;
     const std::size_t H = b.horizon();
     p.debt.resize(H);
@@ -82,80 +90,134 @@ struct ShockModel {
     double epsilon = 0.0;           // primary-balance response to growth surprises
     double rho = 0.0;               // fiscal reaction to the debt ratio
     double sigma_pb = 0.0;          // idiosyncratic primary-balance noise
+    std::size_t n_residuals() const { return residuals.size() / 3; }
+    void validate() const {
+        if (A.size() != 9 || u0.size() != 3 || residuals.empty() || residuals.size() % 3 != 0)
+            throw std::invalid_argument("A must be 3x3, u0 of length 3 and residuals an n x 3 matrix");
+    }
 };
 
-struct Fan {
-    std::size_t n_paths = 0, horizon = 0;
-    std::vector<double> debt;       // (path, year) row-major
-    std::vector<double> interest;   // interest / GDP
-};
+inline constexpr double kRateFloor = -0.02;  // floor of the market rate, against implausible negative yields
+inline constexpr std::size_t kBlock = 256;   // paths advanced together: their state fits in the L1 cache
 
-inline Fan stochastic_dsa(double d0, double i0, double refinancing_share, const Baseline& b, const ShockModel& m,
-                          long long n_paths, std::uint64_t seed, int n_threads = 0) {
-    b.validate();
-    if (m.A.size() != 9 || m.u0.size() != 3 || m.residuals.empty() || m.residuals.size() % 3 != 0)
-        throw std::invalid_argument("A must be 3x3, u0 of length 3 and residuals an n x 3 matrix");
-    if (n_paths < 1) throw std::invalid_argument("n_paths must be positive");
-    const std::size_t H = b.horizon();
-    const std::size_t n_res = m.residuals.size() / 3;
-    Fan fan;
-    fan.n_paths = static_cast<std::size_t>(n_paths);
-    fan.horizon = H;
-    fan.debt.assign(fan.n_paths * H, 0.0);
-    fan.interest.assign(fan.n_paths * H, 0.0);
-    parallel_for(fan.n_paths, n_threads, [&](std::size_t p) {
-        Xoshiro256 rng(seed, p);
-        double u[3] = {m.u0[0], m.u0[1], m.u0[2]};
-        double d = d0, i = i0;
-        for (std::size_t t = 0; t < H; ++t) {
-            const std::size_t k = std::min(static_cast<std::size_t>(rng.uniform() * n_res), n_res - 1);
-            const double* e = &m.residuals[3 * k];
-            double next[3];
-            for (int a = 0; a < 3; ++a)
-                next[a] = m.A[3 * a] * u[0] + m.A[3 * a + 1] * u[1] + m.A[3 * a + 2] * u[2] + e[a];
-            for (int a = 0; a < 3; ++a) u[a] = next[a];
-            const double g = b.growth[t] + u[0];
-            const double pi = b.inflation[t] + u[1];
-            const double r = std::max(b.market_rate[t] + u[2], -0.02);  // floor against implausible negative yields
-            i = (1.0 - refinancing_share) * i + refinancing_share * r;
-            const double noise = m.sigma_pb > 0.0 ? m.sigma_pb * rng.normal() : 0.0;
-            const double pb = b.primary_balance[t] + m.epsilon * u[0] + m.rho * (d - d0) + noise;
-            const double gamma = (1.0 + g) * (1.0 + pi) - 1.0;
-            fan.interest[p * H + t] = d * i / (1.0 + gamma);
-            d = step_debt(d, i, g, pi, pb, b.sfa[t]);
-            fan.debt[p * H + t] = d;
-        }
-    });
-    return fan;
-}
-
-// Probability that the debt ratio in year `year_index` (0-based) is above
-// its level in year `reference_index` (-1 = the starting value d0), for a
-// grid of constant annual improvements of the primary balance over
-// `adjustment_years` (kept afterwards). Used to size fiscal adjustments.
-inline std::vector<double> adjustment_grid(double d0, double i0, double refinancing_share, const Baseline& b,
-                                           const ShockModel& m, const std::vector<double>& annual_steps,
-                                           const std::vector<int>& adjustment_years, int reference_index,
-                                           int year_index, long long n_paths, std::uint64_t seed, int n_threads = 0) {
-    const int H = static_cast<int>(b.horizon());
-    if (year_index < 0 || year_index >= H || reference_index < -1 || reference_index >= year_index)
-        throw std::invalid_argument("invalid year indices");
-    std::vector<double> out(annual_steps.size() * adjustment_years.size());
-    for (std::size_t a = 0; a < annual_steps.size(); ++a) {
-        for (std::size_t y = 0; y < adjustment_years.size(); ++y) {
-            Baseline adj = b;
-            for (int t = 0; t < H; ++t)
-                adj.primary_balance[t] += annual_steps[a] * std::min(t + 1, adjustment_years[y]);
-            const Fan fan = stochastic_dsa(d0, i0, refinancing_share, adj, m, n_paths, seed, n_threads);
-            std::size_t higher = 0;
-            for (std::size_t p = 0; p < fan.n_paths; ++p) {
-                const double ref = reference_index < 0 ? d0 : fan.debt[p * H + reference_index];
-                higher += fan.debt[p * H + year_index] > ref ? 1 : 0;
-            }
-            out[a * adjustment_years.size() + y] = static_cast<double>(higher) / static_cast<double>(fan.n_paths);
+// Simulates the `n` <= kBlock paths first, first + 1, ... for `years` years and calls
+// visit(t, debt, interest, factor) at the end of each year t = 0, 1, ...: arrays of length n with the debt
+// ratio, interest / GDP and the factor m_t of the linear recursion described above. Path p draws from its own
+// random stream (seed, p), in the order residual index, primary-balance noise, year after year, so that it
+// does not depend on the block it belongs to.
+template <class Visit>
+void simulate_block(double d0, double i0, double refinancing_share, const Baseline& b, const ShockModel& m,
+                    std::size_t years, std::size_t first, std::size_t n, std::uint64_t seed, Visit&& visit) {
+    const std::size_t n_res = m.n_residuals();
+    const bool noisy = m.sigma_pb > 0.0;
+    std::vector<std::uint32_t> drawn(years * n);           // index of the residual vector of each year and path
+    std::vector<double> noise(noisy ? years * n : n, 0.0);  // without noise, one row of zeros serves every year
+    for (std::size_t p = 0; p < n; ++p) {
+        Xoshiro256 rng(seed, first + p);
+        for (std::size_t t = 0; t < years; ++t) {
+            const std::size_t k = static_cast<std::size_t>(rng.uniform() * static_cast<double>(n_res));
+            drawn[t * n + p] = static_cast<std::uint32_t>(std::min(k, n_res - 1));
+            if (noisy) noise[t * n + p] = m.sigma_pb * rng.normal();
         }
     }
-    return out;
+    double u_g[kBlock], u_pi[kBlock], u_r[kBlock], rate[kBlock], debt[kBlock], interest[kBlock], factor[kBlock];
+    std::fill_n(u_g, n, m.u0[0]);
+    std::fill_n(u_pi, n, m.u0[1]);
+    std::fill_n(u_r, n, m.u0[2]);
+    std::fill_n(rate, n, i0);
+    std::fill_n(debt, n, d0);
+    const double* A = m.A.data();
+    const double keep = 1.0 - refinancing_share;
+    for (std::size_t t = 0; t < years; ++t) {
+        double e_g[kBlock], e_pi[kBlock], e_r[kBlock];
+        for (std::size_t p = 0; p < n; ++p) {
+            const double* e = &m.residuals[3 * static_cast<std::size_t>(drawn[t * n + p])];
+            e_g[p] = e[0];
+            e_pi[p] = e[1];
+            e_r[p] = e[2];
+        }
+        const double growth = 1.0 + b.growth[t], inflation = 1.0 + b.inflation[t], market = b.market_rate[t];
+        const double fixed = m.rho * d0 - b.primary_balance[t] + b.sfa[t];
+        const double* z = noisy ? &noise[t * n] : noise.data();
+        for (std::size_t p = 0; p < n; ++p) {
+            const double g = A[0] * u_g[p] + A[1] * u_pi[p] + A[2] * u_r[p] + e_g[p];
+            const double pi = A[3] * u_g[p] + A[4] * u_pi[p] + A[5] * u_r[p] + e_pi[p];
+            const double r = A[6] * u_g[p] + A[7] * u_pi[p] + A[8] * u_r[p] + e_r[p];
+            const double deflator = 1.0 / ((growth + g) * (inflation + pi));
+            const double market_rate = market + r;
+            u_g[p] = g;
+            u_pi[p] = pi;
+            u_r[p] = r;
+            rate[p] = keep * rate[p] + refinancing_share * (market_rate > kRateFloor ? market_rate : kRateFloor);
+            interest[p] = debt[p] * rate[p] * deflator;
+            factor[p] = (1.0 + rate[p]) * deflator - m.rho;
+            debt[p] = factor[p] * debt[p] + (fixed - m.epsilon * g - z[p]);
+        }
+        visit(t, static_cast<const double*>(debt), static_cast<const double*>(interest),
+              static_cast<const double*>(factor));
+    }
+}
+
+// Calls fn(first, n) for the blocks of the paths 0, ..., n_paths - 1, in parallel.
+template <class Fn>
+void for_each_block(std::size_t n_paths, int n_threads, Fn&& fn) {
+    parallel_for((n_paths + kBlock - 1) / kBlock, n_threads, [&](std::size_t k) {
+        fn(k * kBlock, std::min(kBlock, n_paths - k * kBlock));
+    });
+}
+
+// Monte Carlo fan chart. `debt` and `interest` (interest / GDP) receive years x paths matrices in row-major
+// order: the values of a year are contiguous, as its percentiles need.
+inline void stochastic_dsa(double d0, double i0, double refinancing_share, const Baseline& b, const ShockModel& m,
+                           long long n_paths, std::uint64_t seed, int n_threads, double* debt, double* interest) {
+    b.validate();
+    m.validate();
+    if (n_paths < 1) throw std::invalid_argument("n_paths must be positive");
+    const std::size_t N = static_cast<std::size_t>(n_paths);
+    for_each_block(N, n_threads, [&](std::size_t first, std::size_t n) {
+        simulate_block(d0, i0, refinancing_share, b, m, b.horizon(), first, n, seed,
+                       [&](std::size_t t, const double* d, const double* i, const double*) {
+                           std::copy_n(d, n, debt + t * N + first);
+                           std::copy_n(i, n, interest + t * N + first);
+                       });
+    });
+}
+
+// Outcome of the fiscal plans on each path: a plan that improves the primary balance by x a year for
+// plan_years[k] years, and keeps the improvement afterwards, leaves the debt ratio of year `target` above its
+// reference if and only if excess[p] > x slope[k, p]. The reference is the ratio of year `reference` on the
+// same path, or the starting ratio d0 if `reference` is -1. `slope` is a plans x paths row-major matrix.
+inline void adjustment_paths(double d0, double i0, double refinancing_share, const Baseline& b, const ShockModel& m,
+                             const std::vector<int>& plan_years, int reference, int target, long long n_paths,
+                             std::uint64_t seed, int n_threads, double* excess, double* slope) {
+    b.validate();
+    m.validate();
+    if (n_paths < 1) throw std::invalid_argument("n_paths must be positive");
+    if (target < 0 || target >= static_cast<int>(b.horizon()) || reference < -1 || reference >= target)
+        throw std::invalid_argument("invalid year indices");
+    const std::size_t N = static_cast<std::size_t>(n_paths), plans = plan_years.size();
+    for_each_block(N, n_threads, [&](std::size_t first, std::size_t n) {
+        std::vector<double> effect(plans * n, 0.0), effect_ref(plans * n, 0.0), debt_ref(n, d0);
+        simulate_block(
+            d0, i0, refinancing_share, b, m, static_cast<std::size_t>(target) + 1, first, n, seed,
+            [&](std::size_t t, const double* d, const double*, const double* factor) {
+                const int year = static_cast<int>(t);
+                for (std::size_t k = 0; k < plans; ++k) {  // S_t = m_t S_{t-1} + min(t, n), with t counted from 1
+                    const double size = static_cast<double>(std::min(year + 1, plan_years[k]));
+                    double* S = &effect[k * n];
+                    for (std::size_t p = 0; p < n; ++p) S[p] = factor[p] * S[p] + size;
+                }
+                if (year == reference) {
+                    std::copy_n(d, n, debt_ref.data());
+                    effect_ref = effect;
+                } else if (year == target) {
+                    for (std::size_t p = 0; p < n; ++p) excess[first + p] = d[p] - debt_ref[p];
+                    for (std::size_t k = 0; k < plans; ++k)
+                        for (std::size_t p = 0; p < n; ++p)
+                            slope[k * N + first + p] = effect[k * n + p] - effect_ref[k * n + p];
+                }
+            });
+    });
 }
 
 }  // namespace pd_engine

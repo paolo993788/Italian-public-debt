@@ -6,10 +6,12 @@
 // * published reference outputs of the random number generators;
 // * exact identities of the debt accumulation equation (change in debt = snowball - primary balance + stock-flow
 //   adjustment; the debt-stabilising primary balance; the closed form of the effective interest rate);
-// * the stochastic DSA reduced to deterministic projections when the shocks are degenerate (VAR decay, rate floor,
-//   fiscal reaction), and the frequencies of the residual bootstrap;
-// * exact monotonicity of the adjustment grid, which reuses the same shocks for every adjustment;
-// * results that must not depend on the number of threads;
+// * the stochastic DSA reduced to deterministic projections when the shocks are degenerate (constant shock, VAR
+//   decay, rate floor), compared path by path with a scalar version of the model, and the frequencies of the
+//   residual bootstrap;
+// * the outcome of the adjustment plans, obtained from one simulation, against a separate simulation of each plan
+//   with the same shocks, path by path, and against its closed form without shocks;
+// * results that must not depend on the number of threads, nor on the number of paths simulated together;
 // * argument validation.
 // Statistical checks use four standard errors (two-sided type I error about 6e-5 each) with fixed seeds.
 
@@ -204,26 +206,41 @@ void test_closed_forms() {
 
 // ------------------------------------------------------------------------------------------------ stochastic DSA
 
+struct Fan {
+    std::size_t n_paths;
+    std::vector<double> debt, interest;  // years x paths
+    double at(std::size_t year, std::size_t path) const { return debt[year * n_paths + path]; }
+};
+
+Fan simulate(double d0, double i0, double s, const pd_engine::Baseline& b, const pd_engine::ShockModel& m,
+             long long n_paths, std::uint64_t seed, int n_threads = 1) {
+    const std::size_t n = static_cast<std::size_t>(std::max(n_paths, 0LL));
+    Fan fan{n, std::vector<double>(n * b.horizon()), std::vector<double>(n * b.horizon())};
+    pd_engine::stochastic_dsa(d0, i0, s, b, m, n_paths, seed, n_threads, fan.debt.data(), fan.interest.data());
+    return fan;
+}
+
 void test_degenerate_shocks_reduce_to_projections() {
     const std::size_t H = 12;
     const pd_engine::Baseline b = constant_baseline(H, 0.01, 0.02, 0.035, 0.005, 0.001);
     const double d0 = 1.37, i0 = 0.03, s = 0.14;
-    // No shocks at all: every path is the deterministic projection.
-    const pd_engine::Fan none = pd_engine::stochastic_dsa(d0, i0, s, b, fixed_shock(0.0, 0.0, 0.0), 6, 1, 2);
-    const pd_engine::Projection base = pd_engine::project(d0, i0, s, b);
-    bool same = true;
-    for (std::size_t p = 0; p < none.n_paths; ++p)
+    // Largest distance between the simulated debt of any path and a deterministic projection.
+    const auto distance = [&](const Fan& fan, const pd_engine::Projection& p) {
+        double worst = 0.0;
         for (std::size_t t = 0; t < H; ++t)
-            same = same && std::abs(none.debt[p * H + t] - base.debt[t]) < 1e-14 &&
-                   std::abs(none.interest[p * H + t] - base.interest[t]) < 1e-14;
-    CHECK(same);
+            for (std::size_t k = 0; k < fan.n_paths; ++k) worst = std::max(worst, std::abs(fan.at(t, k) - p.debt[t]));
+        return worst;
+    };
+    // No shocks at all: every path is the deterministic projection, for debt and for interest spending.
+    const Fan none = simulate(d0, i0, s, b, fixed_shock(0.0, 0.0, 0.0), 6, 1, 2);
+    const pd_engine::Projection base = pd_engine::project(d0, i0, s, b);
+    CHECK_CLOSE(distance(none, base), 0.0, 1e-14);
+    for (std::size_t t = 0; t < H; ++t) CHECK_CLOSE(none.interest[t * none.n_paths + 5], base.interest[t], 1e-14);
     // A constant shock e with A = 0 shifts the baseline by e and the primary balance by epsilon e_g.
     pd_engine::ShockModel m = fixed_shock(-0.01, 0.005, 0.01);
     m.epsilon = 0.5;
-    pd_engine::Baseline shifted = constant_baseline(H, 0.0, 0.025, 0.045, 0.005 - 0.005, 0.001);
-    const pd_engine::Fan fixed = pd_engine::stochastic_dsa(d0, i0, s, b, m, 3, 2, 1);
-    const pd_engine::Projection manual = pd_engine::project(d0, i0, s, shifted);
-    for (std::size_t t = 0; t < H; ++t) CHECK_CLOSE(fixed.debt[t], manual.debt[t], 1e-13);
+    const pd_engine::Baseline shifted = constant_baseline(H, 0.0, 0.025, 0.045, 0.005 - 0.005, 0.001);
+    CHECK_CLOSE(distance(simulate(d0, i0, s, b, m, 3, 2), pd_engine::project(d0, i0, s, shifted)), 0.0, 1e-13);
     // VAR decay without residual shocks: u_t = A^t u_0 with A = 0.5 I.
     pd_engine::ShockModel decay = fixed_shock(0.0, 0.0, 0.0);
     decay.A = {0.5, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5};
@@ -235,43 +252,63 @@ void test_degenerate_shocks_reduce_to_projections() {
         decayed.inflation[t] += -0.01 * f;
         decayed.market_rate[t] += 0.004 * f;
     }
-    const pd_engine::Fan var_path = pd_engine::stochastic_dsa(d0, i0, s, b, decay, 2, 3, 1);
-    const pd_engine::Projection var_manual = pd_engine::project(d0, i0, s, decayed);
-    for (std::size_t t = 0; t < H; ++t) CHECK_CLOSE(var_path.debt[t], var_manual.debt[t], 1e-13);
-    // A non-symmetric VAR: u_t[a] = sum_b A[a][b] u_{t-1}[b] (row-major, rows are the equations).
-    pd_engine::ShockModel coupled = fixed_shock(0.0, 0.0, 0.0);
-    coupled.A = {0.5, 0.2, 0.0, 0.0, 0.4, 0.1, 0.3, 0.0, 0.6};
-    coupled.u0 = {0.02, -0.01, 0.004};
-    pd_engine::Baseline propagated = b;
-    double u[3] = {0.02, -0.01, 0.004};
-    for (std::size_t t = 0; t < H; ++t) {
-        double next[3];
-        for (std::size_t a = 0; a < 3; ++a)
-            next[a] = coupled.A[3 * a] * u[0] + coupled.A[3 * a + 1] * u[1] + coupled.A[3 * a + 2] * u[2];
-        for (std::size_t a = 0; a < 3; ++a) u[a] = next[a];
-        propagated.growth[t] += u[0];
-        propagated.inflation[t] += u[1];
-        propagated.market_rate[t] += u[2];
-    }
-    const pd_engine::Fan coupled_path = pd_engine::stochastic_dsa(d0, i0, s, b, coupled, 1, 3, 1);
-    const pd_engine::Projection coupled_manual = pd_engine::project(d0, i0, s, propagated);
-    for (std::size_t t = 0; t < H; ++t) CHECK_CLOSE(coupled_path.debt[t], coupled_manual.debt[t], 1e-13);
+    CHECK_CLOSE(distance(simulate(d0, i0, s, b, decay, 2, 3), pd_engine::project(d0, i0, s, decayed)), 0.0, 1e-13);
     // The market rate is floored at -2%.
-    const pd_engine::Fan floored = pd_engine::stochastic_dsa(d0, i0, s, b, fixed_shock(0.0, 0.0, -0.2), 1, 4, 1);
     const pd_engine::Projection at_floor = pd_engine::project(d0, i0, s, constant_baseline(H, 0.01, 0.02, -0.02, 0.005, 0.001));
-    for (std::size_t t = 0; t < H; ++t) CHECK_CLOSE(floored.debt[t], at_floor.debt[t], 1e-13);
-    // Fiscal reaction rho (d_{t-1} - d0), written out.
-    pd_engine::ShockModel react = fixed_shock(-0.02, 0.0, 0.0);
-    react.rho = 0.1;
-    const pd_engine::Fan reacting = pd_engine::stochastic_dsa(d0, i0, s, b, react, 1, 5, 1);
-    double d = d0, i = i0;
+    CHECK_CLOSE(distance(simulate(d0, i0, s, b, fixed_shock(0.0, 0.0, -0.2), 1, 4), at_floor), 0.0, 1e-13);
+}
+
+// A model in which everything moves: coupled VAR, four residual vectors, stabilisers, fiscal reaction and noise.
+pd_engine::ShockModel full_model() {
+    pd_engine::ShockModel m;
+    m.A = {0.3, 0.0, 0.0, 0.1, 0.4, 0.0, 0.0, 0.1, 0.7};
+    m.residuals = {0.02, 0.01, 0.005, -0.03, -0.005, 0.01, 0.01, -0.01, -0.008, -0.005, 0.004, 0.002};  // 4 vectors
+    m.u0 = {0.01, -0.005, 0.002};
+    m.epsilon = 0.5;
+    m.rho = 0.04;
+    m.sigma_pb = 0.006;
+    return m;
+}
+
+void test_scalar_reference() {
+    // The model written out for one path at a time, with the documented order of the draws of each year (index of the
+    // residual vector, then the noise of the primary balance), a baseline that changes over time and every channel at
+    // work: u_t[a] = sum_b A[a][b] u_{t-1}[b] + e_t[a], stabilisers, fiscal reaction, noise and rate floor.
+    const std::size_t H = 15;
+    const double d0 = 1.37, i0 = 0.03, s = 0.14;
+    pd_engine::Baseline b = constant_baseline(H, 0.008, 0.02, 0.004, 0.012, 0.002);
     for (std::size_t t = 0; t < H; ++t) {
-        const double g = b.growth[t] - 0.02;
-        i = (1.0 - s) * i + s * b.market_rate[t];
-        const double pb = b.primary_balance[t] + react.rho * (d - d0);
-        d = pd_engine::step_debt(d, i, g, b.inflation[t], pb, b.sfa[t]);
-        CHECK_CLOSE(reacting.debt[t], d, 1e-13);
+        b.growth[t] += 0.001 * static_cast<double>(t);
+        b.inflation[t] -= 0.0005 * static_cast<double>(t);
+        b.market_rate[t] -= 0.002 * static_cast<double>(t);
+        b.primary_balance[t] -= 0.0015 * static_cast<double>(t);
+        b.sfa[t] += 0.0003 * static_cast<double>(t);
     }
+    const pd_engine::ShockModel m = full_model();
+    const Fan fan = simulate(d0, i0, s, b, m, 600, 41, 2);
+    double worst = 0.0;
+    int floored = 0;
+    for (std::size_t p = 0; p < fan.n_paths; ++p) {
+        pd_engine::Xoshiro256 rng(41, p);
+        double u[3] = {m.u0[0], m.u0[1], m.u0[2]}, d = d0, i = i0;
+        for (std::size_t t = 0; t < H; ++t) {
+            const double* e = &m.residuals[3 * static_cast<std::size_t>(rng.uniform() * 4.0)];
+            const double z = rng.normal();
+            double next[3];
+            for (std::size_t a = 0; a < 3; ++a)
+                next[a] = m.A[3 * a] * u[0] + m.A[3 * a + 1] * u[1] + m.A[3 * a + 2] * u[2] + e[a];
+            std::copy_n(next, 3, u);
+            const double g = b.growth[t] + u[0], pi = b.inflation[t] + u[1], market = b.market_rate[t] + u[2];
+            floored += market < -0.02 ? 1 : 0;
+            i = (1.0 - s) * i + s * std::max(market, -0.02);
+            const double interest = d * i / ((1.0 + g) * (1.0 + pi));
+            const double pb = b.primary_balance[t] + m.epsilon * u[0] + m.rho * (d - d0) + m.sigma_pb * z;
+            d = pd_engine::step_debt(d, i, g, pi, pb, b.sfa[t]);
+            worst = std::max({worst, std::abs(fan.at(t, p) - d), std::abs(fan.interest[t * fan.n_paths + p] - interest)});
+        }
+    }
+    CHECK_CLOSE(worst, 0.0, 1e-13);
+    CHECK(floored > 100);  // the floor of the market rate is at work in this set-up
 }
 
 void test_bootstrap_and_threads() {
@@ -282,68 +319,98 @@ void test_bootstrap_and_threads() {
     pd_engine::ShockModel m = fixed_shock(0.0, 0.0, 0.0);
     m.residuals = {0.03, 0.0, 0.0, -0.03, 0.0, 0.0};
     const long long n = 100000;
-    const pd_engine::Fan fan = pd_engine::stochastic_dsa(1.3, 0.03, 0.1, b, m, n, 17, 4);
-    const double low = pd_engine::step_debt(1.3, 0.9 * 0.03 + 0.1 * 0.035, 0.04, 0.02, 0.0, 0.0);
+    const Fan fan = simulate(1.3, 0.03, 0.1, b, m, n, 17, 4);
+    const double rate = 0.9 * 0.03 + 0.1 * 0.035;
+    const double low = pd_engine::step_debt(1.3, rate, 0.04, 0.02, 0.0, 0.0);
+    const double high = pd_engine::step_debt(1.3, rate, -0.02, 0.02, 0.0, 0.0);
     double share_low = 0.0;
     bool two_values = true;
     for (std::size_t p = 0; p < fan.n_paths; ++p) {
-        const double d1 = fan.debt[p * H];
-        const bool is_low = std::abs(d1 - low) < 1e-14;
+        const bool is_low = std::abs(fan.at(0, p) - low) < 1e-14;
         share_low += is_low ? 1.0 : 0.0;
-        two_values = two_values && (is_low || std::abs(d1 - pd_engine::step_debt(1.3, 0.9 * 0.03 + 0.1 * 0.035, -0.02, 0.02, 0.0, 0.0)) < 1e-14);
+        two_values = two_values && (is_low || std::abs(fan.at(0, p) - high) < 1e-14);
     }
     CHECK(two_values);
     CHECK_CLOSE(share_low / static_cast<double>(n), 0.5, 4.0 * std::sqrt(0.25 / static_cast<double>(n)));
-    // Primary-balance noise enters only through sigma_pb; each path has its own random stream.
-    m.sigma_pb = 0.01;
-    const pd_engine::Fan one = pd_engine::stochastic_dsa(1.3, 0.03, 0.1, b, m, 3000, 23, 1);
-    const pd_engine::Fan many = pd_engine::stochastic_dsa(1.3, 0.03, 0.1, b, m, 3000, 23, 6);
+    // Each path has its own random stream: neither the threads nor the other paths change it.
+    const pd_engine::ShockModel all = full_model();
+    const Fan one = simulate(1.3, 0.03, 0.1, b, all, 3000, 23, 1);
+    const Fan many = simulate(1.3, 0.03, 0.1, b, all, 3000, 23, 6);
     CHECK(one.debt == many.debt && one.interest == many.interest);
-    CHECK(throws_invalid_argument([&] { pd_engine::stochastic_dsa(1.3, 0.03, 0.1, b, m, 0, 1); }));
-    pd_engine::ShockModel bad = m;
+    const Fan fewer = simulate(1.3, 0.03, 0.1, b, all, 700, 23, 2);
+    bool same = true;
+    for (std::size_t t = 0; t < H; ++t)
+        for (std::size_t p = 0; p < fewer.n_paths; ++p) same = same && fewer.at(t, p) == one.at(t, p);
+    CHECK(same);
+    CHECK(throws_invalid_argument([&] { simulate(1.3, 0.03, 0.1, b, all, 0, 1); }));
+    pd_engine::ShockModel bad = all;
     bad.A.pop_back();
-    CHECK(throws_invalid_argument([&] { pd_engine::stochastic_dsa(1.3, 0.03, 0.1, b, bad, 10, 1); }));
-    bad = m;
+    CHECK(throws_invalid_argument([&] { simulate(1.3, 0.03, 0.1, b, bad, 10, 1); }));
+    bad = all;
     bad.residuals.pop_back();
-    CHECK(throws_invalid_argument([&] { pd_engine::stochastic_dsa(1.3, 0.03, 0.1, b, bad, 10, 1); }));
-    bad = m;
+    CHECK(throws_invalid_argument([&] { simulate(1.3, 0.03, 0.1, b, bad, 10, 1); }));
+    bad.residuals.clear();
+    CHECK(throws_invalid_argument([&] { simulate(1.3, 0.03, 0.1, b, bad, 10, 1); }));
+    bad = all;
     bad.u0 = {0.0, 0.0};
-    CHECK(throws_invalid_argument([&] { pd_engine::stochastic_dsa(1.3, 0.03, 0.1, b, bad, 10, 1); }));
+    CHECK(throws_invalid_argument([&] { simulate(1.3, 0.03, 0.1, b, bad, 10, 1); }));
 }
 
-void test_adjustment_grid() {
+struct Plans {
+    std::vector<double> excess, slope;  // paths; plans x paths
+};
+
+Plans plans(const pd_engine::Baseline& b, const pd_engine::ShockModel& m, const std::vector<int>& years, int reference,
+            int target, long long n_paths, int n_threads = 1) {
+    const std::size_t n = static_cast<std::size_t>(std::max(n_paths, 0LL));
+    Plans out{std::vector<double>(n), std::vector<double>(n * years.size())};
+    pd_engine::adjustment_paths(1.37, 0.03, 0.12, b, m, years, reference, target, n_paths, 31, n_threads,
+                                out.excess.data(), out.slope.data());
+    return out;
+}
+
+void test_adjustment_paths() {
     const std::size_t H = 10;
     const pd_engine::Baseline b = constant_baseline(H, 0.008, 0.02, 0.036, 0.008);
-    pd_engine::ShockModel m = fixed_shock(0.0, 0.0, 0.0);
-    m.A = {0.3, 0.0, 0.0, 0.1, 0.4, 0.0, 0.0, 0.1, 0.7};
-    m.residuals = {0.02, 0.01, 0.005, -0.03, -0.005, 0.01, 0.01, -0.01, -0.008, -0.005, 0.004, 0.002};
-    m.epsilon = 0.5;
-    const std::vector<double> steps = {0.0, 0.0025, 0.005, 0.01};
-    const std::vector<int> years = {1, 4, 7};
-    const long long n = 4000;
-    const std::vector<double> prob = pd_engine::adjustment_grid(1.37, 0.03, 0.12, b, m, steps, years, -1, 9, n, 31, 3);
-    // Every cell reuses the same shocks, and the debt ratio falls path by path when the primary balance rises, so
-    // the probability of a higher debt ratio can only fall with larger or longer adjustments.
-    bool in_range = true, monotone = true;
-    for (std::size_t a = 0; a < steps.size(); ++a)
-        for (std::size_t y = 0; y < years.size(); ++y) {
-            const double v = prob[a * years.size() + y];
-            in_range = in_range && v >= 0.0 && v <= 1.0;
-            if (a > 0) monotone = monotone && v <= prob[(a - 1) * years.size() + y];
-            if (y > 0 && a > 0) monotone = monotone && v <= prob[a * years.size() + y - 1];
-        }
-    CHECK(in_range);
-    CHECK(monotone);
-    CHECK(prob[0] > prob[prob.size() - 1]);  // the adjustment matters in this set-up
-    // A cell equals the share computed directly from the fan.
-    pd_engine::Baseline adj = b;
-    for (std::size_t t = 0; t < H; ++t) adj.primary_balance[t] += 0.005 * std::min(static_cast<int>(t) + 1, 4);
-    const pd_engine::Fan fan = pd_engine::stochastic_dsa(1.37, 0.03, 0.12, adj, m, n, 31, 1);
-    double higher = 0.0;
-    for (std::size_t p = 0; p < fan.n_paths; ++p) higher += fan.debt[p * H + 9] > 1.37 ? 1.0 : 0.0;
-    CHECK_CLOSE(prob[2 * years.size() + 1], higher / static_cast<double>(n), 1e-15);
-    CHECK(throws_invalid_argument([&] { pd_engine::adjustment_grid(1.37, 0.03, 0.12, b, m, steps, years, 3, 3, 10, 1); }));
-    CHECK(throws_invalid_argument([&] { pd_engine::adjustment_grid(1.37, 0.03, 0.12, b, m, steps, years, -1, 10, 10, 1); }));
+    const pd_engine::ShockModel m = full_model();
+    const std::vector<int> years = {1, 4, 7, 12};
+    const long long n = 700;  // more than two blocks of paths
+    // One simulation gives, path by path, the debt that a separate simulation of each plan with the same shocks
+    // gives, relative to the starting ratio (reference -1) or to the ratio of an earlier year.
+    for (const int reference : {-1, 3}) {
+        const Plans p = plans(b, m, years, reference, 8, n, 3);
+        double worst = 0.0;
+        for (std::size_t k = 0; k < years.size(); ++k)
+            for (const double step : {-0.004, 0.0, 0.0025, 0.01}) {
+                pd_engine::Baseline adjusted = b;
+                for (std::size_t t = 0; t < H; ++t)
+                    adjusted.primary_balance[t] += step * std::min(static_cast<int>(t) + 1, years[k]);
+                const Fan fan = simulate(1.37, 0.03, 0.12, adjusted, m, n, 31);
+                for (std::size_t j = 0; j < fan.n_paths; ++j) {
+                    const double start = reference < 0 ? 1.37 : fan.at(static_cast<std::size_t>(reference), j);
+                    const double expected = fan.at(8, j) - start;
+                    worst = std::max(worst, std::abs(p.excess[j] - step * p.slope[k * fan.n_paths + j] - expected));
+                }
+            }
+        CHECK_CLOSE(worst, 0.0, 1e-13);
+        const Plans serial = plans(b, m, years, reference, 8, n, 1);
+        CHECK(serial.excess == p.excess && serial.slope == p.slope);
+    }
+    // Without shocks and with i = r the factor (1 + i) / ((1 + g)(1 + pi)) is constant, so that the slope is the sum
+    // of min(t, n) factor^(T - t) over the years t = 1, ..., T.
+    const pd_engine::Baseline flat = constant_baseline(H, 0.008, 0.02, 0.03, 0.008);
+    const Plans p = plans(flat, fixed_shock(0.0, 0.0, 0.0), years, -1, 9, 1);
+    const double factor = 1.03 / (1.008 * 1.02);
+    for (std::size_t k = 0; k < years.size(); ++k) {
+        double sum = 0.0;
+        for (int t = 1; t <= 10; ++t) sum += std::min(t, years[k]) * std::pow(factor, 10 - t);
+        CHECK_CLOSE(p.slope[k], sum, 1e-12);
+    }
+    CHECK_CLOSE(p.excess[0], pd_engine::project(1.37, 0.03, 0.12, flat).debt[9] - 1.37, 1e-14);
+    CHECK(throws_invalid_argument([&] { plans(b, m, years, 3, 3, 10); }));
+    CHECK(throws_invalid_argument([&] { plans(b, m, years, -2, 3, 10); }));
+    CHECK(throws_invalid_argument([&] { plans(b, m, years, -1, 10, 10); }));
+    CHECK(throws_invalid_argument([&] { plans(b, m, years, -1, 9, 0); }));
 }
 
 }  // namespace
@@ -356,8 +423,9 @@ int main() {
     test_projection_identities();
     test_closed_forms();
     test_degenerate_shocks_reduce_to_projections();
+    test_scalar_reference();
     test_bootstrap_and_threads();
-    test_adjustment_grid();
+    test_adjustment_paths();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
