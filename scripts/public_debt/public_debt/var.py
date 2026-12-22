@@ -1,9 +1,17 @@
 """VAR(1) for the macroeconomic drivers of debt (real growth, inflation, long-term rate).
 
-The model is estimated by OLS on deviations from the sample means,
-u_t = A u_{t-1} + e_t; the residuals e_t are resampled in the stochastic debt
-sustainability analysis so that their joint distribution (including fat tails
-and correlations such as falling growth with rising spreads) is preserved.
+The model x_t = c + A x_{t-1} + e_t is estimated by OLS and used in deviations from its
+unconditional mean m = (I - A)^{-1} c, that is u_t = A u_{t-1} + e_t with u_t = x_t - m. The
+stochastic debt sustainability analysis resamples the residuals, so that their joint
+distribution (fat tails, falling growth together with rising rates) is preserved. The
+simulated shocks have the right centre and size because of two properties:
+
+* the constant makes the mean of the residuals exactly zero. Resampling a bootstrap needs
+  centred residuals (Freedman, 1981): otherwise the average shock moves every simulated path
+  away from the baseline, year after year;
+* OLS residuals are smaller than the errors they estimate, so they are multiplied by
+  sqrt(n / (n - k)), with n observations and k coefficients in each equation: their mean
+  square is then the unbiased estimate of the error variance.
 """
 
 from __future__ import annotations
@@ -14,12 +22,12 @@ import numpy as np
 import pandas as pd
 
 
-@dataclass
+@dataclass(frozen=True)
 class VAR1:
     names: list
-    mean: np.ndarray
+    mean: np.ndarray           # unconditional mean of the process
     A: np.ndarray
-    residuals: np.ndarray
+    residuals: np.ndarray      # centred and rescaled, one row per year: the shocks to resample
     sample: str
 
     @property
@@ -28,7 +36,8 @@ class VAR1:
 
     @property
     def residual_cov(self) -> np.ndarray:
-        return np.cov(self.residuals, rowvar=False, ddof=self.A.shape[0])
+        """Unbiased covariance of the errors, equal to the covariance of the resampled shocks."""
+        return self.residuals.T @ self.residuals / len(self.residuals)
 
     def last_deviation(self, frame: pd.DataFrame) -> np.ndarray:
         return frame[self.names].dropna().iloc[-1].to_numpy() - self.mean
@@ -36,9 +45,13 @@ class VAR1:
 
 def fit_var1(frame: pd.DataFrame, columns=("real_growth", "inflation", "long_rate")) -> VAR1:
     data = frame[list(columns)].dropna()
-    mean = data.mean().to_numpy()
-    u = data.to_numpy() - mean
-    Y, X = u[1:], u[:-1]
-    A = np.linalg.lstsq(X, Y, rcond=None)[0].T
-    residuals = Y - X @ A.T
+    x = data.to_numpy(dtype=float)
+    Y, X = x[1:], np.column_stack([np.ones(len(x) - 1), x[:-1]])
+    n, k = X.shape
+    if n <= k:
+        raise ValueError(f"a VAR(1) in {len(columns)} variables needs more than {k + 1} complete years, got {n + 1}")
+    coefficients = np.linalg.lstsq(X, Y, rcond=None)[0]
+    constant, A = coefficients[0], coefficients[1:].T
+    residuals = (Y - X @ coefficients) * np.sqrt(n / (n - k))
+    mean = np.linalg.solve(np.eye(len(A)) - A, constant)
     return VAR1(list(columns), mean, A, residuals, f"{data.index.min()}-{data.index.max()}")
