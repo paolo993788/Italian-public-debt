@@ -24,10 +24,9 @@ py::array_t<double> to_array(const std::vector<double>& v) {
     return out;
 }
 
-py::array_t<double> to_matrix(const std::vector<double>& v, std::size_t rows, std::size_t cols) {
-    py::array_t<double> out(std::vector<py::ssize_t>{static_cast<py::ssize_t>(rows), static_cast<py::ssize_t>(cols)});
-    std::copy(v.begin(), v.end(), out.mutable_data());
-    return out;
+// Uninitialised rows x cols matrix, filled in place by the engine.
+py::array_t<double> new_matrix(std::size_t rows, long long cols) {
+    return py::array_t<double>(std::vector<py::ssize_t>{static_cast<py::ssize_t>(rows), static_cast<py::ssize_t>(cols)});
 }
 
 pd_engine::Baseline make_baseline(const DoubleArray& g, const DoubleArray& pi, const DoubleArray& r, const DoubleArray& pb,
@@ -46,7 +45,12 @@ pd_engine::ShockModel make_shocks(const DoubleArray& A, const DoubleArray& resid
     m.epsilon = epsilon;
     m.rho = rho;
     m.sigma_pb = sigma_pb;
+    m.validate();
     return m;
+}
+
+void check_paths(long long n_paths) {
+    if (n_paths < 1) throw std::invalid_argument("n_paths must be positive");
 }
 
 }  // namespace
@@ -79,44 +83,49 @@ PYBIND11_MODULE(_core, m) {
            long long n_paths, std::uint64_t seed, int n_threads) {
             const auto b = make_baseline(growth, inflation, market_rate, primary_balance, sfa);
             const auto s = make_shocks(A, residuals, u0, epsilon, rho, sigma_pb);
-            pd_engine::Fan fan;
+            check_paths(n_paths);
+            auto debt = new_matrix(b.horizon(), n_paths), interest = new_matrix(b.horizon(), n_paths);
+            double *debt_out = debt.mutable_data(), *interest_out = interest.mutable_data();
             {
                 py::gil_scoped_release release;
-                fan = pd_engine::stochastic_dsa(d0, i0, refinancing_share, b, s, n_paths, seed, n_threads);
+                pd_engine::stochastic_dsa(d0, i0, refinancing_share, b, s, n_paths, seed, n_threads, debt_out, interest_out);
             }
             py::dict d;
-            d["debt"] = to_matrix(fan.debt, fan.n_paths, fan.horizon);
-            d["interest"] = to_matrix(fan.interest, fan.n_paths, fan.horizon);
+            d["debt"] = debt;
+            d["interest"] = interest;
             return d;
         },
         py::arg("d0"), py::arg("i0"), py::arg("refinancing_share"), py::arg("growth"), py::arg("inflation"),
         py::arg("market_rate"), py::arg("primary_balance"), py::arg("sfa"), py::arg("A"), py::arg("residuals"),
         py::arg("u0"), py::arg("epsilon") = 0.0, py::arg("rho") = 0.0, py::arg("sigma_pb") = 0.0,
         py::arg("n_paths") = 100000, py::arg("seed") = 12345, py::arg("n_threads") = 0,
-        "Monte Carlo fan chart of the debt ratio with bootstrapped VAR(1) macro shocks.");
+        "Monte Carlo fan chart of the debt ratio with bootstrapped VAR(1) macro shocks: years x paths matrices.");
 
     m.def(
-        "adjustment_grid",
+        "adjustment_paths",
         [](double d0, double i0, double refinancing_share, const DoubleArray& growth, const DoubleArray& inflation,
            const DoubleArray& market_rate, const DoubleArray& primary_balance, const DoubleArray& sfa, const DoubleArray& A,
            const DoubleArray& residuals, const DoubleArray& u0, double epsilon, double rho, double sigma_pb,
-           const DoubleArray& annual_steps, const std::vector<int>& adjustment_years, int reference_index, int year_index,
-           long long n_paths, std::uint64_t seed, int n_threads) {
+           const std::vector<int>& plan_years, int reference, int target, long long n_paths, std::uint64_t seed,
+           int n_threads) {
             const auto b = make_baseline(growth, inflation, market_rate, primary_balance, sfa);
             const auto s = make_shocks(A, residuals, u0, epsilon, rho, sigma_pb);
-            const auto steps = to_vector(annual_steps);
-            std::vector<double> out;
+            check_paths(n_paths);
+            py::array_t<double> excess(static_cast<py::ssize_t>(n_paths));
+            auto slope = new_matrix(plan_years.size(), n_paths);
+            double *excess_out = excess.mutable_data(), *slope_out = slope.mutable_data();
             {
                 py::gil_scoped_release release;
-                out = pd_engine::adjustment_grid(d0, i0, refinancing_share, b, s, steps, adjustment_years, reference_index,
-                                                 year_index, n_paths, seed, n_threads);
+                pd_engine::adjustment_paths(d0, i0, refinancing_share, b, s, plan_years, reference, target, n_paths, seed,
+                                            n_threads, excess_out, slope_out);
             }
-            return to_matrix(out, steps.size(), adjustment_years.size());
+            return py::make_tuple(excess, slope);
         },
         py::arg("d0"), py::arg("i0"), py::arg("refinancing_share"), py::arg("growth"), py::arg("inflation"),
         py::arg("market_rate"), py::arg("primary_balance"), py::arg("sfa"), py::arg("A"), py::arg("residuals"),
-        py::arg("u0"), py::arg("epsilon"), py::arg("rho"), py::arg("sigma_pb"), py::arg("annual_steps"),
-        py::arg("adjustment_years"), py::arg("reference_index"), py::arg("year_index"), py::arg("n_paths") = 20000,
-        py::arg("seed") = 12345, py::arg("n_threads") = 0,
-        "Probability that debt is higher at year_index than at reference_index, for a grid of fiscal adjustments.");
+        py::arg("u0"), py::arg("epsilon"), py::arg("rho"), py::arg("sigma_pb"), py::arg("plan_years"),
+        py::arg("reference"), py::arg("target"), py::arg("n_paths") = 20000, py::arg("seed") = 12345,
+        py::arg("n_threads") = 0,
+        "Debt above its reference on each path (excess) and its fall per unit of annual improvement of the primary "
+        "balance, for plans of different length (slope, plans x paths).");
 }

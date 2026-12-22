@@ -9,7 +9,8 @@
 * **Debt limit**: with an effective interest-growth differential, debt is stable where the primary balance
   equals ((r - g) / (1 + g)) d. The debt limit is the largest debt ratio at which the country's reaction
   function still reaches that line: above it, debt keeps rising. Fiscal space is the limit minus current debt.
-  The interest rate can depend on debt through a spread elasticity, r(d) = r0 + kappa (d - d0).
+  The interest rate can depend on debt through a spread elasticity, r(d) = r0 + kappa (d - d0). With a cubic
+  reaction function the limit is the largest root of a cubic, computed exactly for every draw of the coefficients.
 * **Sovereign spreads**: 10-year yield spreads against Germany in the euro area regressed on lagged debt,
   the lagged primary balance and growth, with the debt effect allowed to change after 2008 (markets priced
   fiscal fundamentals much more after the global financial crisis; Bernoth, von Hagen and Schuknecht, 2012;
@@ -26,12 +27,14 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from scipy import stats
+from scipy.optimize import brentq
 
 from . import data
 from .fiscal import hp_filter
 
 ADVANCED_EU = ("AT", "BE", "DE", "DK", "EL", "ES", "FI", "FR", "IE", "IT", "NL", "PT", "SE")
 EURO_AREA_SPREAD = ("AT", "BE", "ES", "FI", "FR", "IE", "IT", "NL", "PT")   # Greece in a robustness check
+MAX_DEBT = 3.0                               # debt limits are searched between 0 and 300% of GDP
 
 
 # --------------------------------------------------------------------------- data
@@ -205,55 +208,71 @@ def required_balance(debt, r, g, kappa=0.0, d0=0.0):
 
 
 def debt_limit(pb_function, r, g, kappa=0.0, d0=0.0, grid=None) -> float:
-    """Largest debt ratio at which the reaction function still reaches the debt-stabilising balance.
+    """Largest debt ratio at which a reaction function still reaches the debt-stabilising balance.
 
-    Returns the upper crossing of pb(d) - required(d) from above to below on the grid (linear interpolation),
-    +inf if the reaction stays above the line on the whole grid and NaN if it is below everywhere (no debt
-    level is sustainable).
+    `pb_function` maps debt to the primary balance and may have any shape: the last point of the grid where it
+    reaches the debt-stabilising line brackets the upper crossing, which is then solved to machine precision.
+    Returns +inf if the reaction is above the line at the end of the grid and NaN if it is below everywhere
+    (no debt level is sustainable).
     """
-    grid = np.linspace(0.0, 3.0, 3001) if grid is None else np.asarray(grid, dtype=float)
-    gap = np.asarray(pb_function(grid)) - required_balance(grid, r, g, kappa, d0)
-    above = gap >= 0
-    if not above.any():
+    grid = np.linspace(0.0, MAX_DEBT, 601) if grid is None else np.asarray(grid, dtype=float)
+
+    def margin(debt):
+        return np.asarray(pb_function(debt), dtype=float) - required_balance(debt, r, g, kappa, d0)
+
+    reached = np.flatnonzero(margin(grid) >= 0)
+    if reached.size == 0:
         return float("nan")
-    last = np.flatnonzero(above)[-1]
+    last = reached[-1]
     if last == grid.size - 1:
         return float("inf")
-    x0, x1, y0, y1 = grid[last], grid[last + 1], gap[last], gap[last + 1]
-    return float(x0 - y0 * (x1 - x0) / (y1 - y0))
+    return float(brentq(margin, grid[last], grid[last + 1], xtol=1e-14))
 
 
-def debt_limit_draws(res: dict, geo: str, r, g, kappa=0.0, d0=0.0, n_draws=5000, seed=1, grid=None,
-                     kappa_se=0.0) -> np.ndarray:
+def _largest_crossing(c0, c1, c2, c3, upper=MAX_DEBT) -> np.ndarray:
+    """Largest d in [0, upper] with c0 + c1 d + c2 d^2 + c3 d^3 >= 0, for arrays of coefficients: +inf if the
+    cubic is not negative at `upper`, NaN if it is negative on the whole interval.
+
+    The critical points split the interval into at most three pieces where the cubic is monotone. The last
+    breakpoint with a non-negative value opens the piece that holds the crossing, found by bisection.
+    """
+    c0, c1, c2, c3 = np.broadcast_arrays(*(np.asarray(c, dtype=float) for c in (c0, c1, c2, c3)))
+
+    def cubic(d):
+        return c0 + d * (c1 + d * (c2 + d * c3))
+
+    with np.errstate(divide="ignore", invalid="ignore"):         # roots of c1 + 2 c2 d + 3 c3 d^2, where they exist
+        q = -(c2 + np.copysign(np.sqrt(c2 ** 2 - 3.0 * c3 * c1), c2))
+        critical = np.nan_to_num(np.stack([q / (3.0 * c3), c1 / q]), nan=0.0)
+    zero = np.zeros_like(c0)
+    points = np.stack([zero, *np.sort(np.clip(critical, 0.0, upper), axis=0), zero + upper])
+    reached = np.stack([cubic(d) for d in points]) >= 0
+    last = len(points) - 1 - np.argmax(reached[::-1], axis=0)
+    low, high = (np.take_along_axis(points, np.minimum(k, len(points) - 1)[None], axis=0)[0] for k in (last, last + 1))
+    for _ in range(54):                                          # from a width of at most `upper` to rounding error
+        middle = 0.5 * (low + high)
+        inside = cubic(middle) >= 0
+        low, high = np.where(inside, middle, low), np.where(inside, high, middle)
+    return np.where(reached[-1], np.inf, np.where(reached.any(axis=0), low, np.nan))
+
+
+def debt_limit_draws(res: dict, geo: str, r, g, kappa=0.0, d0=0.0, n_draws=5000, seed=1, kappa_se=0.0) -> np.ndarray:
     """Debt limits under parameter uncertainty: slope coefficients drawn from their asymptotic normal
     distribution, with the country effect recomputed from the within-estimator identity
     mu_i = mean_i(pb) - mean_i(X) b - mean_i(year effects) (year effects held at their estimates);
-    `kappa_se` adds uncertainty on the spread elasticity."""
+    `kappa_se` adds uncertainty on the spread elasticity. The reaction function may have degree 1 to 3."""
     rng = np.random.default_rng(seed)
-    names = [c for c in res["coef"].index]
-    draws = rng.multivariate_normal(res["coef"][names].to_numpy(), res["cov"].loc[names, names].to_numpy(), n_draws)
-    df = res["data"]
-    sub = df[df["geo"] == geo]
-    means = sub[names].mean().to_numpy()
-    mean_pb = sub["primary_balance"].mean()
-    if res["time_effects"]:
-        mean_pb = mean_pb - float((sub[list(res["time_coef"].index)].to_numpy() @ res["time_coef"].to_numpy()).mean())
-        mean_pb = mean_pb + res["mean_time_effect"]
+    names = list(res["coef"].index)
+    draws = rng.multivariate_normal(res["coef"].to_numpy(), res["cov"].to_numpy(), n_draws)
     kappas = kappa + kappa_se * rng.standard_normal(n_draws)
-    out = np.empty(n_draws)
-    grid = np.linspace(0.0, 3.0, 1501) if grid is None else grid
-    idx_gap = names.index("gap")
-    for j in range(n_draws):
-        b = draws[j]
-        fe = mean_pb - means @ b      # fixed effect consistent with the drawn slopes (within estimator)
-
-        def f(d, b=b, fe=fe):
-            pb = fe + 0.0 * b[idx_gap]
-            for p in range(1, res["degree"] + 1):
-                pb = pb + b[p - 1] * np.asarray(d) ** p
-            return pb
-        out[j] = debt_limit(f, r, g, kappas[j], d0, grid)
-    return out
+    sub = res["data"][res["data"]["geo"] == geo]
+    mean_pb = sub["primary_balance"].mean() + res["mean_time_effect"]
+    if res["time_effects"]:
+        mean_pb -= (sub[list(res["time_coef"].index)].to_numpy() @ res["time_coef"].to_numpy()).mean()
+    country_effect = mean_pb - draws @ sub[names].mean().to_numpy()
+    b1, b2, b3 = np.column_stack([draws[:, :res["degree"]], np.zeros((n_draws, 3 - res["degree"]))]).T
+    # primary balance minus required balance, as a cubic in debt (closed output gap)
+    return _largest_crossing(country_effect, b1 - (r - kappas * d0 - g) / (1 + g), b2 - kappas / (1 + g), b3)
 
 
 def spread_regression(panel: pd.DataFrame, geos=EURO_AREA_SPREAD, first_year=1999, break_year=2009, time_effects=True,

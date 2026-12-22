@@ -13,6 +13,11 @@ def test_hp_filter_limits():
     np.testing.assert_allclose(fiscal.hp_filter(line, 1600.0), line, atol=1e-9)   # a line is its own trend
     y = np.random.default_rng(0).standard_normal(30)
     np.testing.assert_allclose(fiscal.hp_filter(y, 1e-10), y, atol=1e-8)        # lambda -> 0: no smoothing
+    for n in (3, 4, 30):                                                         # dense solution of the same system
+        D = np.diff(np.eye(n), n=2, axis=0)
+        np.testing.assert_allclose(fiscal.hp_filter(y[:n]), np.linalg.solve(np.eye(n) + 100.0 * D.T @ D, y[:n]), atol=1e-12)
+    with pytest.raises(ValueError, match="three observations"):
+        fiscal.hp_filter(y[:2])
 
 
 def test_ols_matches_lstsq_and_newey_west_zero_lag_is_white():
@@ -59,7 +64,28 @@ def test_var1_recovers_dynamics():
     frame = pd.DataFrame(u + [0.01, 0.02, 0.03], columns=["real_growth", "inflation", "long_rate"])
     var = fit_var1(frame)
     np.testing.assert_allclose(var.A, A, atol=0.03)
+    np.testing.assert_allclose(var.mean, [0.01, 0.02, 0.03], atol=0.001)
+    np.testing.assert_allclose(np.sqrt(np.diag(var.residual_cov)), [0.01, 0.005, 0.004], rtol=0.03)
     assert var.stable
+
+
+def test_var1_shocks_are_centred_and_have_the_unbiased_variance():
+    # A short sample, as in the sustainability notebook: each equation is an OLS regression with a constant.
+    names = ["real_growth", "inflation", "long_rate"]
+    x = np.random.default_rng(4).normal([0.01, 0.02, 0.04], [0.02, 0.01, 0.01], (30, 3))
+    var = fit_var1(pd.DataFrame(x, columns=names, index=range(1996, 2026)))
+    assert var.sample == "1996-2025" and var.residuals.shape == (29, 3)
+    np.testing.assert_allclose(var.residuals.mean(axis=0), 0.0, atol=1e-16)
+    X = np.column_stack([np.ones(29), x[:-1]])
+    for j in range(3):
+        res = fiscal.ols(x[1:, j], X)
+        np.testing.assert_allclose(var.A[j], res["coef"][1:], atol=1e-12)
+        assert var.residual_cov[j, j] == pytest.approx(res["resid"] @ res["resid"] / (29 - 4), rel=1e-10)
+        assert var.mean[j] == pytest.approx(res["coef"][0] + res["coef"][1:] @ var.mean, rel=1e-10)
+    np.testing.assert_allclose(var.residual_cov, np.cov(var.residuals, rowvar=False, ddof=0), atol=1e-18)
+    np.testing.assert_allclose(var.last_deviation(pd.DataFrame(x, columns=names)), x[-1] - var.mean, atol=1e-16)
+    with pytest.raises(ValueError, match="complete years"):
+        fit_var1(pd.DataFrame(x[:5], columns=names))
 
 
 def test_growth_decomposition_is_exact():

@@ -40,7 +40,6 @@ Units: fiscal ratios are returned as fractions of GDP (0.05 = 5%) and rates as d
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import os
 import urllib.parse
@@ -189,6 +188,19 @@ def fiscal_dataset(geo="IT", refresh=False) -> pd.DataFrame:
     return out
 
 
+def real_growth(geos=PEERS, refresh=False) -> pd.DataFrame:
+    """Real GDP growth by year and country (decimals), over the whole span of the national accounts.
+
+    `fiscal_dataset` starts with the debt series, which for the EU27 is four years later than its growth series.
+    """
+    out = pd.DataFrame({geo: _series(eurostat("nama_10_gdp", refresh, geo=geo, na_item="B1GQ"), unit="CLV_PCH_PRE") / 100
+                        for geo in geos})
+    out.index = out.index.astype(int)
+    out.index.name = "year"
+    out.attrs["source"] = "Eurostat nama_10_gdp"
+    return out
+
+
 def government_accounts(geos=PEERS, refresh=False) -> pd.DataFrame:
     """Revenue and expenditure items of general government, % of GDP (long format: geo, item, year, value)."""
     frame = eurostat("gov_10a_main", refresh, geo=list(geos), unit="PC_GDP", sector="S13")
@@ -312,6 +324,10 @@ def public_finances_in_modern_history(country="ITA", refresh=False) -> pd.DataFr
     return out
 
 
+def _ameco_fields(row: bytes) -> list:
+    return [x.strip() for x in row.decode("latin-1").split(";")]
+
+
 def _ameco_values(header: list, fields: list) -> pd.Series:
     years = {i: int(h) for i, h in enumerate(header) if h.isdigit()}
     values = {}
@@ -334,17 +350,16 @@ def ameco(codes: dict, country="ITA", refresh=False) -> pd.DataFrame:
     if refresh or not path.exists():
         download(AMECO_URL, path, timeout=600)
     wanted = {f"{country}.{code}": name for name, code in codes.items()}
+    prefixes = tuple(code.encode("latin-1") for code in wanted)
     found = {}
     with zipfile.ZipFile(path) as archive:
         for member in archive.namelist():
-            with archive.open(member) as handle:
-                header = None
-                for line in io.TextIOWrapper(handle, encoding="latin-1"):
-                    fields = [x.strip() for x in line.rstrip("\n").split(";")]
-                    if header is None:
-                        header = fields
-                    elif fields[0] in wanted:
-                        found[wanted[fields[0]]] = _ameco_values(header, fields)
+            header, *rows = archive.read(member).splitlines() or [b""]
+            for row in rows:
+                if row.startswith(prefixes):              # splits only the few lines that are needed
+                    fields = _ameco_fields(row)
+                    if fields[0] in wanted:
+                        found[wanted[fields[0]]] = _ameco_values(_ameco_fields(header), fields)
     missing = [f"{country}.{codes[name]}" for name in codes if name not in found]
     if missing:
         raise KeyError(f"AMECO codes not found: {missing}")

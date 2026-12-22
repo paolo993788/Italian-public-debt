@@ -1,6 +1,8 @@
 # Public debt: accounting, fiscal analysis and C++ debt sustainability
 
-Python package with a C++17 engine (pybind11) to analyse Italy's public debt: debt-dynamics decomposition and counterfactuals, a long-run history of the debt since 1968, cyclically adjusted balances and fiscal reaction functions, growth accounting, deterministic projections, a stochastic debt sustainability analysis (Monte Carlo fan charts and fiscal-adjustment grids), and panel estimates of fiscal fatigue, debt limits and sovereign spreads. It downloads official data from Eurostat, the IMF and the European Commission (AMECO).
+<div align="justify">
+
+Python package with a C++17 engine (pybind11) to analyse Italy's public debt: debt-dynamics decomposition and counterfactuals, a long-run history of the debt since 1968, cyclically adjusted balances and fiscal reaction functions, growth accounting, deterministic projections, a stochastic debt sustainability analysis (Monte Carlo fan charts and the fiscal adjustment that reaches a given risk), and panel estimates of fiscal fatigue, debt limits and sovereign spreads. It downloads official data from Eurostat, the IMF and the European Commission (AMECO).
 
 ## Requirements
 
@@ -9,7 +11,7 @@ Python package with a C++17 engine (pybind11) to analyse Italy's public debt: de
 - Python dependencies: [`requirements.txt`](requirements.txt).
 - Development tools: [`requirements-dev.txt`](requirements-dev.txt) (ruff, nbconvert).
 - Exact versions: [`requirements-lock.txt`](requirements-lock.txt) pins the two files above to versions that pass the test suite and execute every notebook (Python 3.11, Linux). CI installs it on Python 3.11 and the unpinned files on 3.10 and 3.12.
-- For the standalone C++ tests: CMake 3.16 or later (Ninja optional).
+- For the standalone C++ tests and benchmarks: CMake 3.16 or later (Ninja optional).
 
 ## Usage
 
@@ -24,9 +26,11 @@ python -m pytest tests/public_debt
 python -m public_debt.data --geo IT   # optional: pre-download the Eurostat datasets
 ruff check --select F scripts tests   # lint (pyflakes rules)
 
-# Standalone C++ tests (strict warnings; add -DPD_SANITIZE=address,undefined or =thread)
+# Standalone C++ tests (strict warnings; add -DPD_SANITIZE=address,undefined or =thread) and benchmarks
 cmake -S scripts/public_debt/cpp -B build/cpp -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/cpp && ctest --test-dir build/cpp --output-on-failure
+cmake -S scripts/public_debt/cpp -B build/cpp-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cpp-release && build/cpp-release/core_bench
 ```
 
 For the exact environment used by CI, install `requirements-lock.txt` instead of `requirements.txt`.
@@ -36,9 +40,9 @@ In Visual Studio Code, install the *Python*, *Jupyter* and *C/C++* extensions, s
 ## Inputs
 
 | Name | Source | Content |
-| --- | --- | --- |
+| :--- | :--- | :--- |
 | `gov_10dd_edpt1` | Eurostat | EDP gross debt (GD), net lending/borrowing (B9), interest (D41PAY), % of GDP, general government, from 1995 |
-| `nama_10_gdp` | Eurostat | GDP at current prices in national currency (CP_MNAC; for euro members the euro at the irrevocable conversion rate) and real growth (CLV_PCH_PRE). The euro series (CP_MEUR) is not used for growth: before 1999 it converts at market ECU rates, which adds exchange-rate movements to growth (Italy: +15.0% in 1996 instead of +5.8%) |
+| `nama_10_gdp` | Eurostat | GDP at current prices in national currency (CP_MNAC; for euro members the euro at the irrevocable conversion rate) and real growth (CLV_PCH_PRE). The euro series (CP_MEUR) is not used for growth: before 1999 it converts at market ECU rates, which adds exchange-rate movements to growth (Italy: +15.0% in 1996 instead of +5.8%). `data.real_growth` returns real growth over the whole span of the national accounts, which for the EU27 start four years before the debt data |
 | `nasa_10_f_tr` | Eurostat | Financial transactions of general government (S13) by instrument, consolidated, EUR million, from 1995 |
 | `gov_10a_main`, `gov_10a_exp` | Eurostat | Revenue and expenditure by ESA 2010 item and by COFOG function, % of GDP |
 | `irt_lt_mcby_a` | Eurostat | 10-year government bond yields (convergence criterion) |
@@ -55,43 +59,55 @@ Downloads are cached in `data/raw/` (ignored by Git); `PUBLIC_DEBT_DATA_DIR` cha
 
 Figures and tables in `outputs/debt_history/`, `outputs/public_accounts/`, `outputs/growth_drivers/`, `outputs/sustainability/`, `outputs/fiscal_space/` and `outputs/debt_roots/`.
 
-The README charts are drawn by `python -m public_debt.readme_figures` (official data; `--synthetic` for an offline check) and saved in a light and a dark variant in `docs/figures/`, the only generated files committed to the repository.
+The README charts are drawn by `python -m public_debt.readme_figures` (official data; `--synthetic` for an offline check) and saved in a light and a dark variant in `docs/figures/`, the only generated files committed to the repository. The elements that they share with the notebooks (stacked contributions, fan charts, spreads, source notes) are in `public_debt/charts.py`, and the style of all charts in `public_debt/figstyle.py` ([figure guide](../../docs/figure-style.md)).
 
 ## Method
 
 **Units.** Ratios are fractions of GDP and rates decimals in the code; charts and tables show percentages.
 
-**Debt decomposition** (`public_debt/accounting.py`): $d_t - d_{t-1} = -pb_t + d_{t-1}(i_t-\gamma_t)/(1+\gamma_t) + sfa_t$, with the snowball split into interest $d_{t-1}i_t/(1+\gamma_t)$, real growth $-d_{t-1}g_t/(1+\gamma_t)$ and inflation $-d_{t-1}\pi_t(1+g_t)/(1+\gamma_t)$ effects (European Commission convention). The effective rate is interest paid over the previous year's debt, $i_t = \text{int}_t(1+\gamma_t)/d_{t-1}$; the stock-flow adjustment is the residual. Counterfactuals replay the identity with modified components and observed stock-flow adjustments.
+**Debt decomposition** (`public_debt/accounting.py`): $d_t - d_{t-1} = -pb_t + d_{t-1}(i_t-\gamma_t)/(1+\gamma_t) + sfa_t$, with the snowball split into interest $d_{t-1}i_t/(1+\gamma_t)$, real growth $-d_{t-1}g_t/(1+\gamma_t)$ and inflation $-d_{t-1}\pi_t(1+g_t)/(1+\gamma_t)$ effects (European Commission convention). The effective rate is interest paid over the previous year's debt, $i_t = \text{int} _ t(1+\gamma_t)/d_{t-1}$; the stock-flow adjustment is the residual. Counterfactuals replay the identity with modified components and observed stock-flow adjustments.
 
-**Long-run history** (`public_debt/history.py`): `long_run_fiscal` joins three sources into one dataset for the identity above. Until 1994 it takes the debt ratio, real growth and the GDP deflator from AMECO and the primary balance and interest from the IMF FPP; from 1995 it takes Eurostat. The FPP flows are moved to the AMECO GDP basis with $k_t = d^{\text{AMECO}}_t / d^{\text{FPP}}_t$, which assumes that both sources measure the same debt and differ only in GDP ($k$ is 0.94-0.99 for Italy in 1968-1994). The series start in the year of the last change of perimeter (1968 for Italy), found by `coverage_breaks` as a simultaneous jump of at least 8 points of GDP in revenue and primary expenditure. Before 1995 the stock-flow adjustment is a residual. The module also sums the contributions by era, ranks cumulative primary balances across countries with a flag for perimeter changes, estimates the fiscal reaction by regime and measures the effect on the debt of financial transactions below the line (net acquisition of assets, minus net incurrence of liabilities for instruments that are not debt).
+**Long-run history** (`public_debt/history.py`): `long_run_fiscal` joins three sources into one dataset for the identity above. Until 1994 it takes the debt ratio, real growth and the GDP deflator from AMECO and the primary balance and interest from the IMF FPP; from 1995 it takes Eurostat. The FPP flows are moved to the AMECO GDP basis with $k_t = d^{\text{AMECO}} _ t / d^{\text{FPP}} _ t$, which assumes that both sources measure the same debt and differ only in GDP ($k$ is 0.94-0.99 for Italy in 1968-1994). The series start in the year of the last change of perimeter (1968 for Italy), found by `coverage_breaks` as a simultaneous jump of at least 8 points of GDP in revenue and primary expenditure. Before 1995 the stock-flow adjustment is a residual. The module also sums the contributions by era, ranks cumulative primary balances across countries with a flag for perimeter changes, estimates the fiscal reaction by regime and measures the effect on the debt of financial transactions below the line (net acquisition of assets, minus net incurrence of liabilities for instruments that are not debt).
 
-**Fiscal analysis** (`public_debt/fiscal.py`): Hodrick-Prescott output gap ($\lambda = 100$), cyclically adjusted balance with semi-elasticity 0.55, fiscal stance as the change in the cyclically adjusted primary balance, Bohn (1998) fiscal reaction function with Newey-West standard errors, optional indicator variables for exceptional years and sample restrictions.
+**Fiscal analysis** (`public_debt/fiscal.py`): Hodrick-Prescott output gap ($\lambda = 100$; the trend solves a linear system with five diagonals, in linear time), cyclically adjusted balance with semi-elasticity 0.55, fiscal stance as the change in the cyclically adjusted primary balance, Bohn (1998) fiscal reaction function with Newey-West standard errors, optional indicator variables for exceptional years and sample restrictions.
 
 **Growth accounting** (`public_debt/growth.py`): exact log decomposition of GDP per capita growth into productivity per hour, hours per worker, employment rate and working-age share.
 
-**Debt engine** (`cpp/debt_dynamics.hpp`, `public_debt/dsa.py`): the effective rate reprices gradually, $i_t = (1-s)\,i_{t-1} + s\,r_t$, with $s$ the share of debt refinanced each year. The stochastic analysis adds to the baseline deviations $u_t = A u_{t-1} + e_t$ of real growth, inflation and the 10-year rate, with $A$ estimated by a VAR(1) (`public_debt/var.py`) and $e_t$ resampled from the historical residual vectors; the primary balance responds to growth surprises ($\varepsilon$) and optionally to debt ($\rho$). Each path has its own random stream, so results do not depend on the number of threads. The adjustment grid computes, for plans of different size and length, the probability that the debt ratio is higher at a target year. Fiscal multipliers can be added to consolidation scenarios.
+**Debt engine** (`cpp/debt_dynamics.hpp`, `public_debt/dsa.py`): the effective rate reprices gradually, $i_t = (1-s) i_{t-1} + s r_t$, with $s$ the share of debt refinanced each year. The stochastic analysis adds to the scenario the deviations $u_t = A u_{t-1} + e_t$ of real growth, inflation and the 10-year rate, with $e_t$ resampled from historical residual vectors, which keeps their correlation and their fat tails; the primary balance responds to growth surprises ($\varepsilon$) and optionally to debt ($\rho$). Fiscal multipliers can be added to consolidation scenarios.
 
-**Fiscal space and spreads** (`public_debt/fiscal_space.py`): within (fixed-effects) estimator, with year effects added as dummies (exact in unbalanced panels), and Driscoll-Kraay standard errors (Newey-West over time of the cross-sectional sums of scores) or errors clustered by country. The fiscal reaction function is cubic in lagged debt with the output gap (Ghosh, Kim, Mendoza, Ostry and Qureshi, 2013). A country's reaction is its fixed effect plus the average year effect plus the common polynomial. The debt limit is the largest debt ratio at which the reaction still reaches the debt-stabilising balance $((r(d) - g)/(1+g))\,d$, with $r(d) = r_0 + \kappa(d - d_0)$; it is found on a grid with linear interpolation. Parameter uncertainty comes from draws of the slope coefficients from their asymptotic normal distribution, with the country effect recomputed from the within-estimator identity. Spreads over the Bund are regressed on lagged debt (with a post-2008 interaction), the lagged primary balance and real growth; the residual is the part not explained by fundamentals and the common year effect.
+**Shocks** (`public_debt/var.py`): $A$ and the residuals come from a VAR(1) with a constant, estimated by least squares. The constant makes the residuals average zero, as resampling requires (Freedman, 1981): otherwise the average shock moves every path away from its scenario, year after year. The residuals are then multiplied by $\sqrt{n/(n-k)}$, with $n$ years and $k$ coefficients in each equation, because least squares makes them smaller than the errors that they estimate: the resampled shocks have the unbiased variance of the errors (Davidson and MacKinnon, 2002, rescale in this way).
+
+**Adjustment plans** (`dsa.adjustment_grid`, `dsa.required_adjustment`): on a simulated path the debt ratio is a linear recursion, $d_t = m_t d_{t-1} + c_t$ with $m_t = (1+i_t)/((1+g_t)(1+\pi_t)) - \rho$, where $m_t$ and $c_t$ depend on the shocks but not on the debt. A plan that improves the primary balance by $x$ a year for $n$ years lowers $c_t$ by $x \min(t, n)$, so $d_t$ falls by $x S_t$ with $S_t = m_t S_{t-1} + \min(t, n)$ and $S_0 = 0$. One simulation therefore gives the outcome of every plan. A path ends above the reference ratio when $x$ is smaller than its excess debt divided by $S_T$, so the smallest step that leaves at most a given share of the paths above the reference is a quantile of this ratio, without a search over a grid.
+
+**Random numbers and threads.** Each path has its own random stream (xoshiro256** seeded through SplitMix64), so results do not depend on the number of threads or of paths. Threads take blocks of 256 paths, which advance together year by year.
+
+**Fiscal space and spreads** (`public_debt/fiscal_space.py`): within (fixed-effects) estimator, with year effects added as dummies (exact in unbalanced panels), and Driscoll-Kraay standard errors (Newey-West over time of the cross-sectional sums of scores) or errors clustered by country. The fiscal reaction function is cubic in lagged debt with the output gap (Ghosh, Kim, Mendoza, Ostry and Qureshi, 2013). A country's reaction is its fixed effect plus the average year effect plus the common polynomial. The debt limit is the largest debt ratio at which the reaction still reaches the debt-stabilising balance $((r(d) - g)/(1+g))\thinspace d$, with $r(d) = r_0 + \kappa(d - d_0)$; for the cubic reaction function it is the largest root of a cubic, solved to machine precision for all the draws at once, and for any other function a grid brackets the crossing and Brent's method refines it. Parameter uncertainty comes from draws of the slope coefficients from their asymptotic normal distribution, with the country effect recomputed from the within-estimator identity. Spreads over the Bund are regressed on lagged debt (with a post-2008 interaction), the lagged primary balance and real growth; the residual is the part not explained by fundamentals and the common year effect.
 
 **EU rules** (`dsa.eu_rules_check`): simplified checks inspired by the 2024 framework (3% deficit, average debt decline of 1 point a year above 90% of GDP, 1.5% resilience margin, declining debt after the adjustment).
 
 ## Verification
 
-Run `python -m pytest tests/public_debt` (50 tests, about 15 seconds):
+Run `python -m pytest tests/public_debt` from the repository root (about ten seconds). Main checks:
 
 | Check | Tolerance |
-| --- | --- |
+| :--- | :--- |
 | C++ projection vs the Python identity, including the repricing of the effective rate | relative $10^{-13}$ |
 | The debt-stabilising primary balance keeps the ratio constant | relative $10^{-12}$ |
 | Stochastic engine without shocks equals the deterministic projection on every path | relative $10^{-13}$ |
-| Fiscal reaction reduces the dispersion; results independent of the number of threads; adjustment grid monotone | exact |
+| Fiscal reaction reduces the dispersion; results independent of the number of threads | exact |
+| Percentiles and probabilities of the fan chart vs NumPy, with 1, 2 and 999 paths | relative $10^{-14}$; exact |
+| VAR shocks: zero mean, covariance equal to the unbiased one of three separate regressions, unconditional mean | $10^{-16}$; relative $10^{-10}$ |
+| A fan chart drawn with the shocks of an estimated VAR stays centred on the deterministic projection | 4 standard errors |
+| Adjustment grid: every cell equal to the share computed from a separate simulation of that plan, with and without a reference year; monotone in the annual step | exact |
+| Required step: the target probability is met just above it and missed just below it; smaller for a longer plan; negative when the scenario meets the target with room to spare | $10^{-12}$ and $10^{-9}$ of GDP |
+| Fiscal multiplier: path of the output gap, growth and stabilisers in closed form; no effect with a zero multiplier | $10^{-15}$; exact |
 | Decomposition closes the identity; stock-flow adjustments of synthetic data recovered exactly | $10^{-12}$ to $10^{-15}$ |
 | Counterfactual without changes reproduces history; one point more of primary balance lowers next year's debt by one point | $10^{-12}$ |
-| HP filter limits (a line is its own trend; no smoothing as lambda goes to 0); OLS and White/Newey-West standard errors | $10^{-8}$ to $10^{-12}$ |
+| HP filter: a line is its own trend, no smoothing as lambda goes to 0, dense solution of the same system; OLS and White/Newey-West standard errors | $10^{-8}$ to $10^{-12}$ |
 | Fiscal reaction and VAR(1) recover known parameters from simulated data; an indicator variable absorbs an exceptional shift without biasing the debt response | 0.005-0.1 (sampling error) |
 | Growth decomposition is exact | $10^{-14}$ |
 | Eurostat JSON-stat and IMF parsers; offline assembly of the fiscal dataset from cached files | exact |
-| Nominal growth measured in national currency, not in euro converted at market rates before 1999; IMF panels, FPP, AMECO archive and financial transactions read from cached files, with missing codes reported | relative $10^{-6}$; exact |
+| Nominal growth measured in national currency, not in euro converted at market rates before 1999; real growth in the years without debt data; IMF panels, FPP, AMECO archive and financial transactions read from cached files, with missing codes reported | relative $10^{-6}$; exact |
 | Long-run join: starts at the change of perimeter, FPP flows rescaled by $k$, AMECO debt to 1994, Eurostat unchanged from 1995, gaps in Eurostat growth filled from AMECO; rescaling neutral when the sources agree | relative $10^{-12}$; exact |
 | Long-run decomposition closes the identity, the replay reproduces the observed path, era sums equal the annual sums; the interest-growth differential and the real effective rate are zero in limiting cases | $10^{-12}$ to $10^{-9}$ |
 | Counterfactual with $i = \gamma$, no primary balance and no stock-flow adjustment keeps the ratio constant; a partial override equals the full override over the same years, and a missing value in an override propagates | relative $10^{-12}$; exact |
@@ -102,38 +118,38 @@ Run `python -m pytest tests/public_debt` (50 tests, about 15 seconds):
 | Chart layout: the colour key sits between the subtitle and the plot; end labels do not overlap and displaced labels are linked to their lines | exact (rendered positions) |
 | Palette: every categorical colour within the lightness band of its mode, with chroma of at least 0.10 and contrast of at least 3:1; neighbours separated by OKLab ΔE of at least 15 (normal vision) and 8 (simulated protanopia and deuteranopia) | exact thresholds |
 | README layout: title, subtitle, key, plot and source in reading order on one left edge, the label margin kept free; the five README figures draw on synthetic data without text overflowing the canvas | 3 pixels; exact |
+| Shared chart elements: stacked contributions add up to the net change, a fan opens from the last observation, the explained and unexplained parts of a spread add up to it, events are labelled only in years with data | exact (drawn coordinates) |
+| Documents: justified prose, relative links, tables with an explicit alignment, formulas that GitHub renders unchanged | exact |
 | Fiscal reaction by regime recovers known responses (0 and 0.05) from simulated data | 0.01 (sampling error) |
 | Within estimator equals the dummy-variable regression, with and without year effects; entity and year effects reproduce the fitted values | relative $10^{-9}$, absolute $10^{-10}$ |
 | Driscoll-Kraay (zero lags) and cluster-robust standard errors against direct formulas | relative $10^{-10}$ |
-| Debt limit: infinite for a reaction steeper than the stabilising line, undefined below it, equal to the root of the cubic case (brentq), lower with a debt-dependent rate | $10^{-6}$; exact |
-| Draws with zero covariance reproduce the point limit; synthetic panel recovers the gap response and the post-2008 spread slope | $10^{-9}$; 0.1 and $t > 2$ |
+| Debt limit: infinite for a reaction steeper than the stabilising line, undefined below it, equal to the root of the cubic case (brentq), lower with a debt-dependent rate | $10^{-12}$; exact |
+| Debt limits of 3,000 random polynomials of degree 0 to 3 vs the eigenvalues of the companion matrix | $10^{-9}$; same class (finite, infinite, undefined) |
+| Draws with zero covariance reproduce the point limit, for degrees 1 and 3, with and without year effects and a debt-dependent rate; synthetic panel recovers the gap response and the post-2008 spread slope | $10^{-12}$; 0.1 and $t > 2$ |
 
 ## C++ unit tests and sanitizers
 
-**Tests.** The engine is header-only, so [`cpp/CMakeLists.txt`](cpp/CMakeLists.txt) also compiles it without Python. It uses `-Wall -Wextra -Wpedantic -Wshadow -Wold-style-cast -Wnull-dereference -Wdouble-promotion -Werror` (`/W4 /WX` with MSVC) and bounds-checked standard containers outside Release builds. [`cpp/tests/test_core.cpp`](cpp/tests/test_core.cpp) runs 213 checks without any test framework. The Python suite compares the engine with NumPy implementations; these tests add exact identities, reductions of the stochastic engine to deterministic projections, thread invariance and argument validation on the C++ code alone:
+**Tests.** The engine is header-only, so [`cpp/CMakeLists.txt`](cpp/CMakeLists.txt) also compiles it without Python. It uses `-Wall -Wextra -Wpedantic -Wshadow -Wold-style-cast -Wnull-dereference -Wdouble-promotion -Werror` (`/W4 /WX` with MSVC) and bounds-checked standard containers outside Release builds. [`cpp/tests/test_core.cpp`](cpp/tests/test_core.cpp) runs 179 checks without any test framework. The Python suite compares the engine with NumPy implementations; these tests add exact identities, reductions of the stochastic engine to deterministic projections, thread invariance and argument validation on the C++ code alone:
 
 | Check | Tolerance |
-| --- | --- |
+| :--- | :--- |
 | SplitMix64 and xoshiro256** against the published reference outputs; uniform and normal moments | exact; 4 standard errors |
 | `parallel_for`: same result for 1, 3 and 8 threads; an exception in a task is rethrown | exact |
 | Projection: change in the debt ratio = snowball - primary balance + stock-flow adjustment, interest = $d_{t-1} i_t / (1 + \gamma_t)$, effective-rate recursion; refinancing shares 0 and 1 | $10^{-14}$ to $10^{-15}$; exact |
 | Closed forms: $i_t = r + (i_0 - r)(1 - s)^t$; $d_t = d_0 ((1 + i)/(1 + \gamma))^t$ without primary balance; the debt-stabilising primary balance keeps $d_t = d_0$ | $10^{-15}$ to $10^{-12}$ |
-| Stochastic DSA with degenerate shocks equals the deterministic projection: no shocks, a constant shock (with the growth semi-elasticity), VAR decay with a diagonal and a non-symmetric matrix, the -2% floor on the market rate, the fiscal reaction to the debt ratio written out | $10^{-13}$ to $10^{-14}$ |
-| Residual bootstrap: two residual vectors are drawn with frequency 1/2 each; 1 vs 6 threads with primary-balance noise; argument validation | 4 standard errors; bitwise; exact |
-| Adjustment grid: probabilities in [0, 1], never higher for a larger or longer adjustment (the same shocks are reused), each cell equal to the share computed from the fan chart; argument validation | exact |
+| Stochastic DSA with degenerate shocks equals the deterministic projection: no shocks, a constant shock (with the growth semi-elasticity), VAR decay, the -2% floor on the market rate | $10^{-13}$ to $10^{-14}$ |
+| Stochastic DSA vs a scalar version of the model written out for one path at a time, on 600 paths with every channel at work: coupled VAR, residual draws, noise, stabilisers, fiscal reaction, floor, a scenario that changes every year | $10^{-13}$ |
+| Residual bootstrap: two residual vectors are drawn with frequency 1/2 each; 1 vs 6 threads, and 700 vs 3,000 paths, with primary-balance noise; argument validation | 4 standard errors; bitwise; exact |
+| Adjustment plans: path by path, the debt predicted from one simulation vs a separate simulation of 16 plans with the same shocks, relative to the starting ratio and to an earlier year; 1 vs 3 threads | $10^{-13}$; bitwise |
+| Effect of a plan without shocks vs the sum $\sum_t \min(t, n) m^{T-t}$; argument validation | $10^{-12}$; exact |
 
-**Mutation check.** Eight deliberate bugs were injected into the engine, and each makes the suite fail:
+**Mutation check.** Deliberate bugs were injected one at a time, 28 in the engine and 26 in the Python package, and each makes the tests fail:
 
-- nominal growth added instead of compounded;
-- the snowball effect not deflated by nominal growth;
-- the market rate lagged one year;
-- the VAR matrix transposed;
-- the floor on the market rate removed;
-- the fiscal reaction halved;
-- the residual bootstrap drawing only half of the residuals;
-- the fiscal adjustment starting one year late.
-
-The transposed VAR matrix was missed until the non-symmetric VAR check was added: a diagonal matrix is its own transpose.
+- **Projection:** nominal growth added instead of compounded, in the snowball or in the debt equation; interest or the snowball not deflated by nominal growth; the market rate lagged one year.
+- **Shocks:** random streams that restart in each block; paths lost in the last block; a residual vector never drawn; the VAR matrix transposed; the new growth deviation used in the inflation equation; the last observed deviations ignored; noise with the wrong size or sign, or equal in every year; no floor on the market rate.
+- **Fiscal behaviour:** no stabilisers, no reaction to debt, or a reaction to its level instead of its change; interest on the debt at the end of the year; stock-flow adjustments ignored.
+- **Plans:** the years of a plan counted from zero, a plan that never stops, an effect without the snowball, a reference year that is ignored, a simulation one year short.
+- **Python:** a VAR without a constant, residuals that are not rescaled, wrong ranks in the percentiles or in the required step, a multiplier that never fades, wrong weights at the ends of the HP filter, the smallest instead of the largest crossing of the debt limit, the average year effect lost, AMECO codes that match only in part.
 
 **Sanitizers.** The same tests pass under two sanitizer builds:
 
@@ -142,27 +158,53 @@ The transposed VAR matrix was missed until the non-symmetric VAR check was added
 
 CI runs both, plus GCC and Clang builds with warnings as errors.
 
+## Performance
+
+[`core_bench`](cpp/bench/bench_core.cpp) times the kernels at the sizes used by the notebooks and prints a checksum of each result. Median times in milliseconds of the `Release` build (GCC 13, December 2026, 4 virtual cores), with one and four threads:
+
+| Kernel | Problem | 1 thread | 4 threads |
+| :--- | :--- | ---: | ---: |
+| `stochastic_dsa` | 100,000 paths x 10 years | 7.2 | 2.4 |
+| `stochastic_dsa` | 100,000 paths x 10 years, noisy primary balance | 26 | 6.9 |
+| `adjustment_paths` | 20,000 paths x 10 years, plans of 4 and 7 years | 1.4 | 0.49 |
+
+In December 2026 the engine began to advance blocks of paths together and to derive every adjustment plan from one simulation; the debt limits are solved exactly instead of on a grid of 1,501 points for each draw, the HP filter uses a banded factorisation, and the AMECO parser splits only the lines that it needs. On the same machine, through the Python interface and with four threads (medians of alternating runs):
+
+| Task | Before (ms) | After (ms) | Ratio |
+| :--- | ---: | ---: | ---: |
+| Fan chart, 100,000 paths x 10 years | 54 | 12 | 4.3 |
+| Risk of 9 annual steps x 2 plan lengths, 20,000 paths | 44 | 1.0 | 42 |
+| Debt limits, 5,000 draws of the coefficients | 141 | 6.3 | 22 |
+| HP filter, 60 years | 0.36 | 0.045 | 8 |
+| Three series from the AMECO archive | 325 | 134 | 2.4 |
+
+The annual step that reaches a given risk, which was read off the grid before, takes 0.8 ms. On the same shocks the simulated paths agree with those of the previous engine to $3\times10^{-15}$ in relative terms and the probabilities of the plans are identical. CI runs the benchmark with small inputs (`--quick`) as a smoke test, without checking times.
+
 ## Continuous integration
 
 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs on every pull request and on pushes to `main`. It needs no credentials and downloads no data. Its jobs:
 
 1. **Python:** lint (ruff, pyflakes rules) and the test suite, on Python 3.11 with the locked versions and on 3.10 and 3.12 with the newest allowed versions.
-2. **C++:** the standalone tests with GCC and Clang (warnings as errors), and with GCC under ASan/UBSan and under TSan.
+2. **C++:** the standalone tests and the benchmark smoke test with GCC and Clang (warnings as errors), and with GCC under ASan/UBSan and under TSan.
 3. **Notebooks:** every Python notebook executed offline on synthetic data. The job checks that the data cache stays empty, i.e. that synthetic mode does not touch the network.
 
 ## References
 
 - Balassone, F., Francese, M. and Pace, A. (2013). Public debt and economic growth: Italy's first 150 years. *The Oxford Handbook of the Italian Economy since Unification*.
+- Bernoth, K., von Hagen, J. and Schuknecht, L. (2012). Sovereign risk premiums in the European government bond market. *Journal of International Money and Finance*, 31(5), 975-995.
+- Blackman, D. and Vigna, S. (2021). Scrambled linear pseudorandom number generators. *ACM TOMS*, 47(4) (public-domain xoshiro256** reference code).
 - Blanchard, O. (2019). Public debt and low interest rates. *American Economic Review*, 109(4), 1197-1229.
 - Blanchard, O. and Leigh, D. (2013). Growth forecast errors and fiscal multipliers. *American Economic Review*, 103(3), 117-120.
-- Bernoth, K., von Hagen, J. and Schuknecht, L. (2012). Sovereign risk premiums in the European government bond market. *Journal of International Money and Finance*, 31(5), 975-995.
 - Bohn, H. (1998). The behavior of U.S. public debt and deficits. *Quarterly Journal of Economics*, 113(3), 949-963.
+- Davidson, R. and MacKinnon, J. G. (2002). Fast double bootstrap tests of nonnested linear regression models. *Econometric Reviews*, 21(4), 419-429.
 - De Grauwe, P. and Ji, Y. (2013). Self-fulfilling crises in the Eurozone: an empirical test. *Journal of International Money and Finance*, 34, 15-36.
 - Driscoll, J. C. and Kraay, A. C. (1998). Consistent covariance matrix estimation with spatially dependent panel data. *Review of Economics and Statistics*, 80(4), 549-560.
 - European Commission. *Debt Sustainability Monitor*; Regulation (EU) 2024/1263.
 - Francese, M. and Pace, A. (2008). Il debito pubblico italiano dall'Unità a oggi. Banca d'Italia, Questioni di Economia e Finanza 31.
+- Freedman, D. A. (1981). Bootstrapping regression models. *Annals of Statistics*, 9(6), 1218-1228.
 - Ghosh, A. R., Kim, J. I., Mendoza, E. G., Ostry, J. D. and Qureshi, M. S. (2013). Fiscal fatigue, fiscal space and debt sustainability in advanced economies. *Economic Journal*, 123(566), F4-F30.
 - IMF (2021). Review of the Debt Sustainability Framework for Market Access Countries.
 - Mauro, P., Romeu, R., Binder, A. and Zaman, A. (2015). A modern history of fiscal prudence and profligacy. *Journal of Monetary Economics*, 76, 55-70.
 - Mourre, G., Poissonnier, A. and Lausegger, M. (2019). The semi-elasticities underlying the cyclically-adjusted budget balance. European Commission Discussion Paper 098.
-- Blackman, D. and Vigna, S. (2021). Scrambled linear pseudorandom number generators. *ACM TOMS*, 47(4) (public-domain xoshiro256** reference code).
+
+</div>

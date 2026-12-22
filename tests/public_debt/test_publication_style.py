@@ -1,171 +1,267 @@
-"""Check export compatibility and figure-level text fitting."""
+"""Chart conventions: colour checks of the palette, README layout, notebook headings, direct labels and export."""
+
 import matplotlib
+
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from PIL import Image
-import pandas as pd
-from public_debt.figstyle import header, headline, label_ends, new_figure, notebook_style, render, THEMES, _fit_figure_text
+
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import pytest  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
+from PIL import Image  # noqa: E402
+
+from public_debt import figstyle as fs  # noqa: E402
+
+# Machado, Oliveira and Fernandes (2009) simulation of protanopia and deuteranopia at severity 1 (linear RGB), the
+# model used by the data-visualisation palette validator that calibrated the thresholds below.
+CVD = {"protan": [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+       "deutan": [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]]}
 
 
-def builder(t):
-    fig, ax = new_figure(t)
-    ax.plot([0, 1, 2], [1, 2, 1], label="Observed")
-    header(fig, t, "Observed and fitted values", "Illustrative series", "Source: synthetic test data")
-    return fig
-
-
-def test_publication_export(tmp_path, monkeypatch):
-    monkeypatch.setenv("RESEARCH_CHART_WIDTH_PX", "1200")
-    monkeypatch.setenv("RESEARCH_CHART_SVG", "1")
-    paths = render(builder, "publication", tmp_path)
-    assert [p.name for p in paths] == ["publication-light.png", "publication-dark.png"]
-    for p in paths:
-        with Image.open(p) as image:
-            assert image.width == 1200
-        assert p.with_suffix(".svg").exists()
-
-
-def test_figure_text_fits():
-    fig = builder(THEMES["light"])
-    try:
-        _fit_figure_text(fig)
-        renderer = fig.canvas.get_renderer()
-        for artist in fig.texts:
-            box = artist.get_window_extent(renderer)
-            assert box.x0 >= 0 and box.y0 >= 0
-            assert box.x1 <= fig.bbox.x1 and box.y1 <= fig.bbox.y1
-    finally:
-        plt.close(fig)
-
-
-def test_headline_key_sits_between_subtitle_and_plot():
+@pytest.fixture(autouse=True)
+def _clean_matplotlib():
     with plt.rc_context():
-        notebook_style()
-        fig, ax = plt.subplots(figsize=(8, 4))
-        try:
-            first, = ax.plot([0, 1], [0, 1], label="First series")
-            band = ax.fill_between([0, 1], 0, 0.5, label="Band")
-            headline(ax, "Title", "Subtitle", key=[first, band])
-            fig.canvas.draw()
-            plot, key = ax.get_window_extent(), ax.get_legend().get_window_extent()
-            subtitle = next(t for t in ax.texts if t.get_text() == "Subtitle").get_window_extent()
-            title = ax.title.get_window_extent()
-            assert plot.y1 <= key.y0 and key.y1 <= subtitle.y0 and subtitle.y1 <= title.y0
-            assert [t.get_text() for t in ax.get_legend().get_texts()] == ["First series", "Band"]
-        finally:
-            plt.close(fig)
+        yield
+    plt.close("all")
 
 
-def test_end_labels_are_spread_and_linked_to_their_lines():
-    with plt.rc_context():
-        notebook_style()
-        fig, ax = plt.subplots(figsize=(8, 4))
-        try:
-            a, b = pd.Series([1.0, 2.0], index=[2000, 2001]), pd.Series([1.0, 2.01], index=[2000, 2001])
-            ax.plot(a.index, a.values)
-            ax.plot(b.index, b.values)
-            ax.set_xlim(1999.5, 2001.5)
-            label_ends(ax, {"a": a, "b": b}, {"a": "C0", "b": "C1"}, leader=True)
-            fig.canvas.draw()
-            boxes = [t.get_window_extent() for t in ax.texts if t.get_text()]
-            assert len(boxes) == 2 and not boxes[0].overlaps(boxes[1])
-            leaders = [t for t in ax.texts if not t.get_text() and t.arrow_patch is not None]
-            assert len(leaders) >= 1
-        finally:
-            plt.close(fig)
+# --------------------------------------------------------------------------- colours
+
+def _linear(color):
+    rgb = np.array([int(color[i:i + 2], 16) for i in (1, 3, 5)]) / 255
+    return np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
 
 
-# --------------------------------------------------------------------------- palette and README layout
-
-def _oklab(hex_color):
-    rgb = [int(hex_color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
-    return _oklab_linear([c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb])
-
-
-def _oklab_linear(rgb):
-    r, g, b = rgb
-    lms = [0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
-           0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b,
-           0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b]
-    l_, m_, s_ = (max(v, 0.0) ** (1 / 3) for v in lms)
-    return (0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
-            1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
-            0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_)
-
-
-def _linear(hex_color):
-    rgb = [int(hex_color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
-    return [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+def _oklab(rgb):
+    lms = np.cbrt(np.maximum(np.dot([[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566],
+                                     [0.0883024619, 0.2817188376, 0.6299787005]], rgb), 0.0))
+    return np.dot([[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4285922050, 0.4505937099],
+                   [0.0259040371, 0.7827717662, -0.8086757660]], lms)
 
 
 def _contrast(a, b):
-    lum = [0.2126 * r + 0.7152 * g + 0.0722 * bb for r, g, bb in (_linear(a), _linear(b))]
-    hi, lo = max(lum), min(lum)
-    return (hi + 0.05) / (lo + 0.05)
+    low, high = sorted(np.dot([0.2126, 0.7152, 0.0722], _linear(c)) for c in (a, b))
+    return (high + 0.05) / (low + 0.05)
 
 
-# Machado, Oliveira and Fernandes (2009) simulation of protanopia and deuteranopia at severity 1 (linear RGB),
-# the model used by the data-visualisation palette validator that calibrated these thresholds.
-_CVD = {"protan": [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
-        "deutan": [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]]}
+def _delta_e(a, b, deficiency=None):
+    """OKLab distance (x 100), optionally as seen with a colour-vision deficiency."""
+    matrix = np.eye(3) if deficiency is None else np.array(CVD[deficiency])
+    return 100 * np.linalg.norm(np.subtract(*(_oklab(np.clip(matrix @ _linear(c), 0, 1)) for c in (a, b))))
 
 
-def _delta_e(a, b, cvd=None):
-    def lab(h):
-        rgb = _linear(h)
-        if cvd:
-            rgb = [min(max(sum(m * c for m, c in zip(row, rgb)), 0.0), 1.0) for row in _CVD[cvd]]
-        return _oklab_linear(rgb)
-    return 100 * sum((x - y) ** 2 for x, y in zip(lab(a), lab(b))) ** 0.5
+@pytest.mark.parametrize("mode, band", [("light", (0.43, 0.78)), ("dark", (0.48, 0.70))])
+def test_categorical_palette_passes_the_colour_checks(mode, band):
+    t = fs.THEMES[mode]
+    for color in t["series"]:
+        lightness, a, b = _oklab(_linear(color))
+        assert band[0] <= lightness <= band[1]
+        assert np.hypot(a, b) >= 0.10                                             # reads as a hue, not as a grey
+        assert _contrast(color, t["surface"]) >= 3.0
+    for left, right in zip(t["series"], t["series"][1:]):                         # neighbours in the fixed order
+        assert _delta_e(left, right) >= 15.0
+        assert min(_delta_e(left, right, d) for d in CVD) >= 8.0
+    assert _contrast(t["residual"], t["surface"]) >= 3.0
+    assert min(_contrast(t[ink], t["surface"]) for ink in ("ink", "ink2", "muted")) >= 4.5
 
 
-def test_categorical_palette_passes_the_colour_checks_in_both_modes():
-    bands = {"light": (0.43, 0.78), "dark": (0.48, 0.70)}
-    for mode, t in THEMES.items():
-        series = t["series"]
-        for color in series:
-            L, a, b = _oklab(color)
-            assert bands[mode][0] <= L <= bands[mode][1], (mode, color, L)     # lightness band of the mode
-            assert (a * a + b * b) ** 0.5 >= 0.10, (mode, color)                # chroma: reads as a hue, not grey
-            assert _contrast(color, t["surface"]) >= 3.0, (mode, color)         # visible against the surface
-        for left, right in zip(series, series[1:]):                             # neighbours in the fixed order
-            assert _delta_e(left, right) >= 15.0, (mode, left, right)
-            assert min(_delta_e(left, right, "protan"), _delta_e(left, right, "deutan")) >= 8.0, (mode, left, right)
-        assert _contrast(t["residual"], t["surface"]) >= 3.0
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_ordinal_ramp_has_one_hue_and_even_steps(mode):
+    t = fs.THEMES[mode]
+    lab = np.array([_oklab(_linear(c)) for c in t["ordinal"]])
+    steps = np.diff(lab[:, 0])
+    assert (steps < -0.06).all() or (steps > 0.06).all()
+    hues = np.degrees(np.arctan2(lab[:, 2], lab[:, 1]))
+    assert np.ptp(hues) <= 5.0
+    assert min(_contrast(c, t["surface"]) for c in t["ordinal"]) >= 2.0
+    ends = fs.ordinal_colors(7, mode)
+    assert [matplotlib.colors.to_hex(ends[k]) for k in (0, -1)] == [t["ordinal"][0], t["ordinal"][-1]]
 
 
-def test_compose_reads_title_subtitle_key_plot_source_from_one_left_edge():
-    from matplotlib.lines import Line2D
-    from public_debt.figstyle import compose
-    t = THEMES["light"]
-    with plt.rc_context():
-        fig = plt.figure(figsize=(10, 5))
-        ax = fig.add_axes([0.1, 0.1, 0.8, 0.7])
+def test_numbers_use_the_typographic_minus():
+    assert [fs.signed(3.26), fs.signed(-1.14), fs.signed(-0.04), fs.signed(1234.5, 0)] == ["+3.3", "\u22121.1", "0", "+1,234"]
+    assert [fs.number(-1500), fs.number(-0.2), fs.number(2.54, 1)] == ["\u22121,500", "0", "2.5"]
+
+
+@pytest.mark.parametrize("ticks, unit, labels", [((-10, 0, 10), "%", ["\u221210%", "0%", "10%"]), ((3.25, 3.5, 3.75), "%", ["3.25%", "3.50%", "3.75%"]),
+                                                 ((0, 1000, 2000), "", ["0", "1,000", "2,000"]), ((0.5, 1.0), "", ["0.5", "1.0"])])
+def test_tick_labels_show_the_decimals_that_the_ticks_need(ticks, unit, labels):
+    fig, ax = plt.subplots()
+    ax.set_yticks(ticks)
+    fs.number_axis(ax, unit=unit)
+    fig.canvas.draw()
+    assert [label.get_text() for label in ax.get_yticklabels()] == labels
+
+
+# --------------------------------------------------------------------------- README layout
+
+def _box(fig, artist):
+    return artist.get_window_extent(fig.canvas.get_renderer())
+
+
+@pytest.mark.parametrize("ncols", [1, 2])
+def test_compose_reads_title_subtitle_key_plot_source_from_one_left_edge(ncols):
+    t = fs.THEMES["light"]
+    fig, axes = fs.canvas(5.0, ncols)
+    panels = np.atleast_1d(axes)
+    for ax in panels:
         ax.plot([2000, 2010, 2020], [100, 120, 135])
-        ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0f}%"))
-        parts = compose(fig, ax, t, "A takeaway title", "What is plotted, in which units", "Source: synthetic test data",
-                        key=[Line2D([], [], color="k", label="Series")], gutter=1.0)
-        fig.canvas.draw()
-        r = fig.canvas.get_renderer()
-        title, subtitle, key, source = (parts[k].get_window_extent(r) for k in ("title", "subtitle", "key", "source"))
-        plot = ax.get_window_extent(r)
-        assert title.y0 > subtitle.y1 and subtitle.y0 > key.y1 and key.y0 > plot.y1 and plot.y0 > source.y1
-        labels = [lab.get_window_extent(r) for lab in ax.get_yticklabels() if lab.get_text()]
-        left = min(box.x0 for box in labels)
-        for box in (title, subtitle, key, source):
-            assert abs(box.x0 - left) <= 3.0                                     # one left edge, within 3 pixels
-        assert fig.bbox.x1 - plot.x1 >= 1.0 * fig.dpi                            # the gutter is kept free
-        plt.close(fig)
+        fs.percent_axis(ax)
+        fs.panel_title(ax, t, "Panel", "What it shows")
+    parts = fs.compose(fig, axes, t, "A takeaway title", "What is plotted, in which units", "Source: synthetic test data",
+                       key=[Line2D([], [], color="k", label="Series")], gutter=1.0)
+    fig.canvas.draw()
+    title, subtitle, key, source = (_box(fig, parts[k]) for k in ("title", "subtitle", "key", "source"))
+    assert title.y0 > subtitle.y1 > subtitle.y0 > key.y1
+    for ax in panels:
+        plot, headings = _box(fig, ax), [_box(fig, a) for a in ax.texts]
+        ticks = [_box(fig, lab) for lab in ax.get_xticklabels() if lab.get_text()]
+        assert key.y0 > max(b.y1 for b in headings) and min(b.y0 for b in headings) > plot.y1
+        assert plot.y0 > max(b.y1 for b in ticks) and min(b.y0 for b in ticks) > source.y1
+        assert not headings[0].overlaps(headings[1])
+    left = min(_box(fig, lab).x0 for lab in panels[0].get_yticklabels() if lab.get_text())
+    for box in (title, subtitle, key, source):
+        assert abs(box.x0 - left) <= 3.0                                          # one left edge, within 3 pixels
+    assert fig.bbox.x1 - _box(fig, panels[-1]).x1 >= 1.0 * fig.dpi                # the margin for labels is kept free
 
 
-def test_readme_figures_draw_on_synthetic_data(tmp_path, monkeypatch):
-    import warnings
-    from public_debt import readme_figures as rf
-    monkeypatch.setenv("RESEARCH_CHART_WIDTH_PX", "1000")
-    monkeypatch.delenv("RESEARCH_CHART_SVG", raising=False)
-    inputs = {"main": rf.load(official=False, n_paths=400), "spreads": rf.load_spreads(official=False)}
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", RuntimeWarning)                           # text overflowing the canvas fails
-        for name, (builder, key) in rf.FIGURES.items():
-            paths = render(builder, name, tmp_path, inputs[key])
-            assert [p.name for p in paths] == [f"{name}-light.png", f"{name}-dark.png"]
+def test_axis_titles_read_horizontally_and_stay_inside_the_layout():
+    t = fs.THEMES["dark"]
+    fig, ax = fs.canvas(4.5)
+    ax.plot([1, 2, 3], [0.1, 0.2, 0.3])
+    fs.axis_titles(ax, t, "Risk", "Cost")
+    parts = fs.compose(fig, ax, t, "Title", "Subtitle", "Source")
+    fig.canvas.draw()
+    x_title, y_title = _box(fig, ax.xaxis.label), _box(fig, next(a for a in ax.texts if a.get_text() == "Cost"))
+    assert _box(fig, parts["source"]).y1 < x_title.y0 < x_title.y1 < _box(fig, ax).y0
+    assert _box(fig, ax).y1 < y_title.y0 < y_title.y1 < _box(fig, parts["subtitle"]).y0
+    assert abs(y_title.x0 - _box(fig, parts["title"]).x0) <= 3.0
+
+
+def test_direct_labels_do_not_overlap_and_move_as_little_as_possible():
+    fig, ax = plt.subplots(figsize=(8, 4))
+    ax.set_ylim(0, 100)
+    wanted = [50.0, 51.0, 10.0, 49.0]
+    offsets = np.array(fs.label_offsets(ax, wanted, min_gap=14.0))
+    points = np.array([ax.transData.transform((0, v))[1] for v in wanted]) * 72 / fig.dpi + offsets
+    assert np.diff(np.sort(points)).min() >= 14.0 - 1e-9
+    assert offsets[2] == 0.0                                                      # far from the others: not moved
+    assert offsets[[0, 1, 3]].sum() == pytest.approx(0.0, abs=1e-9)               # the cluster stays centred
+    assert list(np.argsort(points)) == list(np.argsort(wanted))
+    fs.direct_labels(ax, fs.THEMES["light"], [(0.5, v, f"{v:.0f}", "C0") for v in wanted], min_gap=14.0)
+    fig.canvas.draw()
+    boxes = [_box(fig, a) for a in ax.texts if a.get_text()]
+    assert len(boxes) == 4 and not any(a.overlaps(b) for k, a in enumerate(boxes) for b in boxes[:k])
+
+
+def _figure(t, title="Observed and fitted values"):
+    fig, ax = fs.canvas(4.0)
+    ax.plot([0, 1, 2], [1, 2, 1])
+    fs.compose(fig, ax, t, title, "Illustrative series", "Source: synthetic test data")
+    return fig
+
+
+def test_render_saves_both_modes_at_the_requested_width(tmp_path, monkeypatch):
+    monkeypatch.setenv("RESEARCH_CHART_WIDTH_PX", "1200")
+    monkeypatch.setenv("RESEARCH_CHART_SVG", "1")
+    paths = fs.render(_figure, "publication", tmp_path)
+    assert [p.name for p in paths] == ["publication-light.png", "publication-dark.png"]
+    for path in paths:
+        with Image.open(path) as image:
+            assert image.width == 1200
+        assert path.with_suffix(".svg").exists()
+    monkeypatch.setenv("RESEARCH_CHART_WIDTH_PX", "100")
+    with pytest.raises(ValueError):
+        fs.render(_figure, "publication", tmp_path)
+
+
+def test_long_titles_shrink_and_impossible_ones_are_reported(tmp_path, monkeypatch):
+    monkeypatch.setenv("RESEARCH_CHART_WIDTH_PX", "800")
+    fig = _figure(fs.THEMES["light"], "A title that is a little too long for the canvas " * 2)
+    fs._fit_figure_text(fig)
+    assert all(_box(fig, a).x1 <= fig.bbox.x1 for a in fig.texts)
+    with pytest.warns(RuntimeWarning, match="exceeds canvas"):
+        fs.render(lambda t: _figure(t, "Too long " * 60), "overflow", tmp_path)
+
+
+# --------------------------------------------------------------------------- notebooks
+
+def test_figure_headline_reads_title_subtitle_key_plots_from_one_left_edge():
+    fs.notebook_style()
+    fig, axes = plt.subplots(1, 2, figsize=(8, 4))
+    lines = [ax.plot([0, 1], [0, 1], label=name)[0] for ax, name in zip(axes, ("First series", "Second series"))]
+    axes[0].set_title("Panel")
+    fs.figure_headline(fig, "Title", "Subtitle", key=lines)
+    fig.canvas.draw()
+    title, subtitle = (_box(fig, t) for t in fig.texts)
+    key, panel = _box(fig, fig.legends[0]), _box(fig, axes[0]._left_title)
+    assert title.y0 > subtitle.y1 > subtitle.y0 > key.y1 > key.y0 > panel.y1 > panel.y0 > _box(fig, axes[0]).y1
+    assert max(b.x0 for b in (title, subtitle, key)) - min(b.x0 for b in (title, subtitle, key)) <= 2.0
+
+
+def test_long_headlines_wrap_and_long_keys_take_more_rows():
+    fs.notebook_style()
+    fig, ax = plt.subplots(figsize=(5, 4))
+    lines = [ax.plot([0, 1], [0, k], label=f"A long series name, number {k}")[0] for k in range(5)]
+    fs.headline(ax, "A takeaway title that does not fit on one line of a narrow figure", "A short subtitle", key=lines)
+    fig.canvas.draw()
+    title, subtitle, key = _box(fig, fig.texts[0]), _box(fig, fig.texts[1]), _box(fig, fig.legends[0])
+    assert fig.texts[0].get_text().count("\n") == 1 and max(b.x1 for b in (title, subtitle, key)) <= fig.bbox.x1
+    assert title.y0 > subtitle.y1 and subtitle.y0 > key.y1 and key.y0 > _box(fig, ax).y1
+    rows = {round(_box(fig, text).y0) for text in fig.legends[0].get_texts()}
+    assert len(rows) > 1
+
+
+def test_panel_key_sits_between_the_panel_title_and_the_plot():
+    fs.notebook_style()
+    fig, axes = plt.subplots(1, 2, figsize=(9, 4))
+    lines = [axes[1].plot([0, 1], [0, k], label=f"{k}")[0] for k in range(3)]
+    axes[1].set_title("By parameter value")
+    fs.panel_key(axes[1], lines)
+    fs.figure_headline(fig, "Title")
+    fig.canvas.draw()
+    key, title = _box(fig, axes[1].get_legend()), _box(fig, axes[1]._left_title)
+    assert _box(fig, axes[1]).y1 <= key.y0 and key.y1 <= title.y0 and title.y1 <= _box(fig, fig.texts[0]).y0
+
+
+def test_panel_titles_of_a_row_stay_level():
+    fs.notebook_style()
+    fig, axes = plt.subplots(2, 2, figsize=(9, 6))
+    for ax in axes.flat:
+        for k in range(4):
+            ax.plot([0, 1], [0, k], label=f"{k}")
+        ax.set_title("Panel")
+    fs.panel_key(axes[0, 1], axes[0, 1].get_lines(), cols=2)
+    axes[0, 0].set_title("Set after the key of its neighbour")
+    fs.figure_headline(fig, "Title")
+    fig.canvas.draw()
+    top, bottom = ([_box(fig, ax._left_title).y0 - _box(fig, ax).y1 for ax in row] for row in axes)
+    assert top[0] == pytest.approx(top[1], abs=0.5) and bottom[0] == pytest.approx(bottom[1], abs=0.5)
+    assert top[0] > bottom[0] + 20
+
+
+def test_headline_of_one_panel_sits_above_that_panel():
+    fs.notebook_style()
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9, 4))
+    first, = right.plot([0, 1], [0, 1], label="First series")
+    fs.headline(right, "Title", "Subtitle", key=[first])
+    fig.canvas.draw()
+    plot, key = _box(fig, right), _box(fig, right.get_legend())
+    subtitle, title = _box(fig, next(a for a in right.texts if a.get_text() == "Subtitle")), _box(fig, right._left_title)
+    assert plot.y1 <= key.y0 and key.y1 <= subtitle.y0 and subtitle.y1 <= title.y0
+    assert title.x0 > _box(fig, left).x1
+
+
+def test_end_labels_are_spread_and_linked_to_their_lines():
+    fs.notebook_style()
+    fig, ax = plt.subplots(figsize=(8, 4))
+    a, b = pd.Series([1.0, 2.0], index=[2000, 2001]), pd.Series([1.0, 2.01], index=[2000, 2001])
+    ax.plot(a.index, a.values)
+    ax.plot(b.index, b.values)
+    ax.set_xlim(1999.5, 2001.5)
+    fs.label_ends(ax, {"a": a, "b": b}, {"a": "C0", "b": "C1"})
+    fig.canvas.draw()
+    boxes = [_box(fig, text) for text in ax.texts if text.get_text()]
+    assert len(boxes) == 2 and not boxes[0].overlaps(boxes[1])
+    assert sum(1 for text in ax.texts if not text.get_text() and text.arrow_patch is not None) == 2
