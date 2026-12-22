@@ -71,7 +71,7 @@ def test_required_balance_and_debt_limit_limiting_cases():
     # cubic with fatigue: the limit is the upper root of pb(d) = required(d)
     pb = lambda d: -0.02 + 0.12 * np.asarray(d) - 0.04 * np.asarray(d) ** 3   # noqa: E731
     root = optimize.brentq(lambda d: pb(d) - fs.required_balance(d, r, g), 1.0, 3.0)
-    assert fs.debt_limit(pb, r, g, grid=np.linspace(0, 3, 30001)) == pytest.approx(root, abs=1e-6)
+    assert fs.debt_limit(pb, r, g) == pytest.approx(root, abs=1e-12)
     # a debt-dependent interest rate lowers the limit
     assert fs.debt_limit(pb, r, g, kappa=0.02, d0=1.0) < fs.debt_limit(pb, r, g)
 
@@ -81,14 +81,35 @@ def test_reaction_function_and_draws_on_the_simulated_panel():
     res = fs.fiscal_reaction_panel(panel, degree=3)
     assert res["coef"]["gap"] == pytest.approx(0.4, abs=0.1)
     d = np.array([0.5, 1.0])
-    pb = fs.reaction(res, panel["geo"].iloc[0], d)
-    assert pb.shape == (2,)
-    frozen = dict(res)
-    frozen["cov"] = res["cov"] * 0.0
     geo = panel["geo"].iloc[0]
-    draws = fs.debt_limit_draws(frozen, geo, 0.03, 0.02, n_draws=5, grid=np.linspace(0, 3, 1501))
-    expected = fs.debt_limit(lambda x: fs.reaction(res, geo, x), 0.03, 0.02, grid=np.linspace(0, 3, 1501))
-    np.testing.assert_allclose(draws, expected, atol=1e-9)
+    assert fs.reaction(res, geo, d).shape == (2,)
+    # without parameter uncertainty every draw is the debt limit of the estimated reaction function
+    for degree, time_effects in ((1, False), (3, False), (3, True)):
+        res = fs.fiscal_reaction_panel(panel, degree=degree, time_effects=time_effects)
+        frozen = dict(res, cov=res["cov"] * 0.0)
+        for r, kappa in ((0.03, 0.0), (0.035, 0.02), (0.06, 0.0)):
+            draws = fs.debt_limit_draws(frozen, geo, r, 0.02, kappa=kappa, d0=1.2, n_draws=5)
+            expected = fs.debt_limit(lambda x, res=res: fs.reaction(res, geo, x), r, 0.02, kappa=kappa, d0=1.2)
+            np.testing.assert_allclose(draws, expected, atol=1e-12)
+
+
+def test_debt_limits_are_the_largest_roots_of_the_cubic():
+    # cubics, parabolas, lines and constants, checked against the eigenvalues of the companion matrix
+    c = np.random.default_rng(8).normal(0, [0.05, 0.3, 0.3, 0.1], (3000, 4))
+    c[:900, 3] = c[:500, 2] = c[:50, 1] = 0.0
+    limits = fs._largest_crossing(*c.T)
+    for coefficients, limit in zip(c, limits):
+        polynomial = np.polynomial.Polynomial(coefficients).trim()
+        roots = polynomial.roots() if polynomial.degree() > 0 else np.array([])
+        roots = roots[np.isreal(roots)].real
+        inside = roots[(roots >= 0) & (roots <= fs.MAX_DEBT)]
+        if polynomial(fs.MAX_DEBT) >= 0:
+            assert np.isposinf(limit)
+        elif inside.size:
+            assert limit == pytest.approx(inside.max(), abs=1e-9)
+        else:
+            assert np.isnan(limit)
+    assert np.isnan(limits).any() and np.isinf(limits).any() and np.isfinite(limits).sum() > 500
 
 
 def test_spread_regression_detects_the_post_2008_change():
