@@ -17,15 +17,19 @@ import pandas as pd
 
 
 def decompose(lp: pd.DataFrame) -> pd.DataFrame:
-    wap = lp["working_age_share"] * lp["population"]
-    logs = pd.DataFrame({
-        "GDP per capita": np.log(lp["real_gdp_index"] / lp["population"]),
-        "productivity per hour": np.log(lp["real_gdp_index"] / lp["hours"]),
-        "hours per worker": np.log(lp["hours"] / lp["employment"]),
-        "employment rate (15-64)": np.log(lp["employment"] / wap),
-        "working-age share": np.log(lp["working_age_share"]),
+    """Yearly log growth of GDP per capita and of its components.
+
+    `lp` comes from `data.labour_and_population`.
+    """
+    working_age = lp["working_age_share"] * lp["population"]
+    ratios = pd.DataFrame({
+        "GDP per capita": lp["real_gdp_index"] / lp["population"],
+        "productivity per hour": lp["real_gdp_index"] / lp["hours"],
+        "hours per worker": lp["hours"] / lp["employment"],
+        "employment rate (15-64)": lp["employment"] / working_age,
+        "working-age share": lp["working_age_share"],
     })
-    return logs.diff().dropna()
+    return np.log(ratios).diff().dropna()
 
 
 def average_by_period(dec: pd.DataFrame, periods: dict) -> pd.DataFrame:

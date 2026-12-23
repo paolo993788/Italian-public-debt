@@ -2,7 +2,16 @@
 
 <div align="justify">
 
-The figures in this repository follow a common publication style. The purpose is to make the numerical evidence readable without changing model assumptions, estimation procedures or results. The conventions are implemented in [`figstyle.py`](../scripts/public_debt/public_debt/figstyle.py) and checked by [`test_publication_style.py`](../tests/public_debt/test_publication_style.py). The elements that the README charts share with the notebooks, such as stacked contributions, fan charts, spreads and source notes, are in [`charts.py`](../scripts/public_debt/public_debt/charts.py).
+The figures in this repository follow a common publication style. The purpose is to make the numerical evidence readable without changing model assumptions, estimation procedures or results. The conventions are implemented in [`style.py`](../scripts/public_debt/public_debt/charts/style.py) and checked by [`test_style.py`](../tests/public_debt/test_style.py).
+
+Every figure is a function that receives the data and returns the figure, so the notebooks hold no drawing code:
+
+| Module of `public_debt.charts` | Content |
+| :--- | :--- |
+| [`style`](../scripts/public_debt/public_debt/charts/style.py) | Palette, numbers, labels, keys and layout |
+| [`elements`](../scripts/public_debt/public_debt/charts/elements.py) | Parts shared by several figures: contributions to the change in the debt, bars with their values |
+| `debt_history_and_decomposition`, `state_budget_analysis`, ... | The figures of the notebook with the same name |
+| [`readme`](../scripts/public_debt/public_debt/charts/readme.py) | The figures of the README, in a light and a dark variant |
 
 ## Editorial conventions
 
@@ -29,7 +38,7 @@ The charts of the notebooks follow the same order. `figure_headline()` sets the 
 
 ## Palette
 
-The categorical palette has five hues in a fixed order, never cycled. Each mode has its own steps (`THEMES` in `figstyle.py`):
+The categorical palette has five hues in a fixed order, never cycled. Each mode has its own steps (`THEMES` in `style.py`):
 
 | Slot | Light | Dark |
 | :--- | :--- | :--- |
@@ -44,7 +53,7 @@ The categorical palette has five hues in a fixed order, never cycled. Each mode 
 
 Both modes pass the categorical checks of the data-visualisation palette validator used to choose them: OKLCH lightness within the band of the mode (0.43 to 0.78 in light mode, 0.48 to 0.70 in dark mode), chroma of at least 0.10, neighbours in the fixed order separated by an OKLab ΔE (× 100) of at least 15 for normal vision and of at least 8 under simulated protanopia and deuteranopia (Machado, Oliveira and Fernandes, 2009), and contrast of at least 3:1 with the surface. The closest neighbours are ochre and teal in light mode (ΔE 10.3 under protanopia) and teal and rust in dark mode (ΔE 12.7 under deuteranopia). The dark surface is GitHub's dark canvas, so the charts do not show as a box on the page.
 
-Each component of the debt keeps one colour in every chart (`component_colors()` in `charts.py`): blue for the primary deficit, rust for interest, teal for real growth, ochre for inflation and the neutral grey for stock-flow adjustments, which are a residual. The bands that mark the falls of the debt use light steps of the same colours (`driver_colors()`). Labels of historical events are drawn only on official data.
+Each component of the debt keeps one colour in every chart (`component_colors()` in `elements.py`): blue for the primary deficit, rust for interest, teal for real growth, ochre for inflation and the neutral grey for stock-flow adjustments, which are a residual. The bands that mark the falls of the debt use light steps of the same colours (`driver_colors()`). Labels of historical events are drawn only on official data.
 
 Ordered categories such as dates use one hue in five steps, `#7eb7ea`, `#5198d4`, `#2c7ab6`, `#075c94` and `#044069` in light mode, with even steps in lightness (`ordinal_colors()`). The R notebooks in `notebooks/r_crosschecks/` use the same light steps and neutral inks in their `ggplot2` theme.
 
@@ -55,8 +64,8 @@ The published PNGs use the regular and bold DejaVu Sans faces bundled with Matpl
 Run these commands from the repository root after installing the locked dependencies. The first regenerates the published figures from the official inputs. The second draws a private preview from simulated inputs; never replace published figures with synthetic ones.
 
 ```bash
-python -m public_debt.readme_figures
-python -m public_debt.readme_figures --synthetic --out outputs/figures-synthetic
+python -m public_debt.charts.readme
+python -m public_debt.charts.readme --synthetic --out outputs/figures-synthetic
 ```
 
 Set `RESEARCH_CHART_WIDTH_PX=3840` for a 4K raster export or `RESEARCH_CHART_SVG=1` to write SVGs as well, and use `--out` to keep these optional exports outside `docs/figures`. Text that would overflow the canvas raises a warning, but look at every chart at GitHub display size before publishing: the check does not cover labels inside the plots. Live source data can be revised. The fingerprints in [`figures/source-sha256.txt`](figures/source-sha256.txt) identify the input files used for this rendering.

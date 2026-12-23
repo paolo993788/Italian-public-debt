@@ -64,7 +64,7 @@ The [chronology of fiscal episodes](docs/fiscal_mismanagement_chronology.md) doc
   <img alt="Two fan charts of simulated debt to 2035. With no policy change the median is 136% of GDP, nine paths in ten lie between 104% and 177%, and 49% of paths end above the 2025 ratio. With the primary balance improving by 0.5 points of GDP a year for seven years the median is 111%, nine paths in ten lie between 81% and 150%, and 13% of paths end above the 2025 ratio." src="docs/figures/debt_fan_chart-light.png">
 </picture>
 
-The charts are drawn by `python -m public_debt.readme_figures` with the same data, model and seeds as the notebooks (light and dark variants in `docs/figures/`), from the source files listed in the [input manifest](docs/figures/source-sha256.txt). The fan chart is a model-based simulation, and the IMF series in the second chart is a separate projection.
+The charts are drawn by `python -m public_debt.charts.readme` with the same data, model and seeds as the notebooks (light and dark variants in `docs/figures/`), from the source files listed in the [input manifest](docs/figures/source-sha256.txt). The fan chart is a model-based simulation, and the IMF series in the second chart is a separate projection.
 
 [Figure generation and provenance](docs/figure-style.md#reproducing-the-figures)
 
@@ -101,11 +101,11 @@ flowchart TD
 
 | Component | Source | Responsibility |
 | :--- | :--- | :--- |
-| Data | [`data.py`](scripts/public_debt/public_debt/data.py) | Eurostat, IMF, AMECO and Osservatorio CPI data acquisition. |
-| Public accounts and growth | [`accounting.py`](scripts/public_debt/public_debt/accounting.py), [`fiscal.py`](scripts/public_debt/public_debt/fiscal.py), [`history.py`](scripts/public_debt/public_debt/history.py), [`growth.py`](scripts/public_debt/public_debt/growth.py) | Debt accounting, fiscal analysis, the long-run history since 1861 and growth accounting. |
+| Data | [`data/`](scripts/public_debt/public_debt/data) | One loader for each source (Eurostat, IMF, AMECO, Osservatorio CPI) and synthetic stand-ins with the same functions. |
+| Public accounts and growth | [`accounting.py`](scripts/public_debt/public_debt/accounting.py), [`history.py`](scripts/public_debt/public_debt/history.py), [`fiscal.py`](scripts/public_debt/public_debt/fiscal.py), [`growth.py`](scripts/public_debt/public_debt/growth.py) | Debt accounting, the long-run history since 1861, fiscal analysis and growth accounting. |
 | Debt sustainability | [`dsa.py`](scripts/public_debt/public_debt/dsa.py), [`var.py`](scripts/public_debt/public_debt/var.py), [`fiscal_space.py`](scripts/public_debt/public_debt/fiscal_space.py) | Stochastic projections, adjustment plans, debt limits and spreads. |
 | Numerical core | [C++ source](scripts/public_debt/cpp/) | Numerical kernels and native bindings. |
-| Visualisation | [`figstyle.py`](scripts/public_debt/public_debt/figstyle.py), [`charts.py`](scripts/public_debt/public_debt/charts.py), [`readme_figures.py`](scripts/public_debt/public_debt/readme_figures.py) | Figure styling, chart elements shared by the README and the notebooks, reproducible research outputs. |
+| Figures | [`charts/`](scripts/public_debt/public_debt/charts) | Style, shared elements, one module with the figures of each notebook, and the figures of this page. |
 | Validation suite | [Python tests](tests/public_debt/), [C++ tests](scripts/public_debt/cpp/tests/), [benchmarks](scripts/public_debt/cpp/bench/) | Numerical and implementation checks, timings. |
 
 Implementation and installation details: [package documentation](scripts/public_debt/README.md).
@@ -132,24 +132,35 @@ The notebooks include saved outputs from official data, so tables and figures ca
 
 ```text
 .
-├── scripts/public_debt/   C++ engine (cpp/), Python package, build and dependency files
-├── notebooks/             debt_dynamics/, public_accounts/, growth_drivers/, sustainability/, r_crosschecks/ (R)
-├── docs/                  guide to the public accounts, chronology of fiscal episodes, figure guide, README charts, project template and publishing workflow
-├── tests/public_debt/     validation suite (pytest)
-├── data/                  download cache (ignored by Git)
-└── outputs/               generated figures and tables (ignored by Git)
+├── notebooks/                   seven studies numbered in reading order, and the checks in R
+├── scripts/public_debt/         package, C++ engine (cpp/), dependency files and documentation
+│   └── public_debt/
+│       ├── data/                one loader for each source, synthetic data
+│       ├── accounting.py        identity of the debt, contributions, counterfactual paths
+│       ├── history.py           long-run datasets, eras, rises and falls since 1861
+│       ├── growth.py            growth accounting
+│       ├── fiscal.py            cyclical adjustment, fiscal reaction functions
+│       ├── fiscal_space.py      panel estimates, debt limits, sovereign spreads
+│       ├── var.py, dsa.py       shocks, projections, fan charts, adjustment plans
+│       ├── charts/              style, one module with the figures of each notebook, README figures
+│       └── notebook.py          start of a notebook
+├── tests/public_debt/           one test file for each module
+├── docs/                        guide to the accounts, chronology, figure guide, publishing workflow
+├── data/                        download cache (ignored by Git)
+└── outputs/                     generated figures and tables (ignored by Git)
 ```
 
 ## Conventions
 
 - **Official data first**: Eurostat, ISTAT, Bank of Italy, MEF, European Commission, IMF; every dataset, perimeter and vintage is stated.
 - **Facts, estimates and judgements are kept apart**: numbers computed from data, estimates from the literature (with sources) and policy assessments are labelled as such. The analysis is non-partisan: it evaluates policies by their measurable effects.
+- **Notebooks tell, modules compute**: a cell takes one step, the calculations are in the module of the topic and the figures in the module of `charts/` with the name of the notebook.
 - **Reproducible and tested**: accounting identities and limiting cases are tested, and simulations use fixed, documented seeds.
 - **Documented**: each project states its purpose, inputs, outputs and exact run command, following the [project README template](docs/script-template.md).
 
 ## Development workflow
 
-Changes follow the [publishing workflow](docs/publishing.md). Every pull request runs the [CI workflow](.github/workflows/ci.yml): lint, the Python tests on Python 3.10-3.12, the C++ tests with GCC and Clang and under sanitizers, and every Python notebook offline on synthetic data. The [`CLAUDE.md`](CLAUDE.md) file provides project instructions for [Claude Code](https://claude.com/claude-code), so that AI-assisted contributions meet the same standards.
+Changes follow the [publishing workflow](docs/publishing.md). Every pull request runs the [CI workflow](.github/workflows/ci.yml): layout and lint of the code (`ruff.toml`), the Python tests on Python 3.10-3.12, the C++ tests with GCC and Clang and under sanitizers, and every Python notebook offline on synthetic data. The [`CLAUDE.md`](CLAUDE.md) file provides project instructions for [Claude Code](https://claude.com/claude-code), so that AI-assisted contributions meet the same standards.
 
 ## Disclaimer
 
