@@ -13,7 +13,7 @@ from public_debt.figstyle import render  # noqa: E402
 def test_all_readme_figures_render_in_both_themes(tmp_path, monkeypatch):
     monkeypatch.setenv("RESEARCH_CHART_WIDTH_PX", "800")
     inputs = {"main": readme_figures.load(official=False, n_paths=2_000),
-              "spreads": readme_figures.load_spreads(official=False)}
+              "history": readme_figures.load_history(official=False), "spreads": readme_figures.load_spreads(official=False)}
     assert set(inputs) == set(readme_figures.LOADERS)
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)                           # text overflowing the canvas fails

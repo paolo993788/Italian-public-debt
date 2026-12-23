@@ -19,8 +19,9 @@ import pandas as pd
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
-from . import accounting, data, dsa, fiscal_space as fs, synthetic
-from .charts import component_colors, contribution_key, contributions, fan, fan_key, spread_key, spread_parts
+from . import accounting, data, dsa, fiscal_space as fs, history, synthetic
+from .charts import (component_colors, contribution_key, contributions, debt_falls, debt_falls_key, fan, fan_key, spread_key,
+                     spread_parts)
 from .figstyle import (DASH, DASHED, DOTTED, canvas, compose, direct_labels, gutter, number_axis, panel_title, percent_axis,
                        render, signed)
 from .var import fit_var1
@@ -66,6 +67,41 @@ def load(official=True, n_paths=100_000) -> dict:
                                     ("Primary balance +0.5 pp a year for 7 years", base.with_adjustment(0.005, 7)))}
     out["d0"], out["start_year"] = d0, int(it.index.max())
     return out
+
+
+def load_history(official=True) -> dict:
+    """Debt since 1861 and its falls, as in notebook 7."""
+    f = history.since_unification(*((data.historical_series(), data.fiscal_dataset("IT")) if official
+                                    else (synthetic.historical_series(), synthetic.fiscal_dataset(seed=5))))
+    falls = history.phases(f["debt"]).query("change < 0")
+    return {"debt": f["debt"], "falls": falls, "drivers": history.fall_drivers(history.phase_contributions(f, falls)),
+            "source": ("Sources: Osservatorio CPI on Bank of Italy, Istat, IMF and AMECO data (to 1994); Eurostat (from 1995); "
+                       "method in notebook 7" if official else "Synthetic placeholder data, not statistics about Italy")}
+
+
+def debt_since_1861(t, d):
+    debt, falls, drivers = d["debt"], d["falls"], d["drivers"]
+    first, last = int(debt.index.min()), int(debt.index.max())
+    fig, ax = canvas(5.6)
+    marks = [y for y in (1894, 1913, 1920, 1947, 1994, 2007, 2020) if y in {*falls["from"], *falls["to"]}]
+    debt_falls(ax, debt, falls, drivers, marks, t)
+    ax.set_xlim(first - 1, last + 1)
+    ax.set_xticks(range(first + (-first) % 20, last + 1, 20))
+    ax.set_ylim(0, max(195, 122 * debt.max()))
+    ax.set_yticks([0, 40, 80, 120, 160])
+    percent_axis(ax)
+    names = {1: "once", 2: "twice"}
+    surplus = int((drivers == "primary deficit").sum())
+    times = {n: names.get(n, f"{w} times") for n, w in enumerate("zero one two three four five six seven eight nine ten".split())}
+    title = (f"Italy\u2019s debt fell sharply {times[len(falls)]} since {first}, but only {times[surplus]} through budget surpluses"
+             if 0 < surplus < len(falls) <= 10 else f"Italy\u2019s public debt since {first}")
+    label = f"{100 * debt.iloc[-1]:.1f}% in {last}"
+    compose(fig, ax, t, title,
+            "General government gross debt, % of GDP. Bands mark the falls of at least 15 points, with the points of GDP lost,\n"
+            "in the colour of what lowered the ratio most",
+            d["source"], key=debt_falls_key(drivers, t), gutter=gutter(fig, [label]))
+    direct_labels(ax, t, [(last, 100 * float(debt.iloc[-1]), label, t["ink"])])
+    return fig
 
 
 def debt_ratio(t, d):
@@ -242,10 +278,11 @@ def spread_fundamentals(t, d):
     return fig
 
 
-FIGURES = {"debt_ratio": (debt_ratio, "main"), "debt_decomposition": (decomposition, "main"),
+FIGURES = {"debt_since_1861": (debt_since_1861, "history"), "debt_ratio": (debt_ratio, "main"),
+           "debt_decomposition": (decomposition, "main"),
            "spending_gap": (spending_gap, "main"), "debt_fan_chart": (fan_chart, "main"),
            "spread_fundamentals": (spread_fundamentals, "spreads")}
-LOADERS = {"main": load, "spreads": load_spreads}
+LOADERS = {"main": load, "history": load_history, "spreads": load_spreads}
 
 
 def main(argv=None):
