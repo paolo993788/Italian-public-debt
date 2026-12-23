@@ -277,6 +277,60 @@ def _overhang(ax, renderer) -> tuple[float, float, float]:
     )
 
 
+def _text_height(fig, text: str, size: float, spacing: float, gap: float) -> float:
+    """Share of the height of a figure that a text takes, with a gap in points after it."""
+    points = size * spacing * (text.count("\n") + 1) + gap
+    return points / 72 / fig.get_figheight()
+
+
+def _header(fig, t: dict, title: str, subtitle: str | None, key, key_cols: int | None) -> tuple:
+    """Title, subtitle and colour key at the top of a figure, and the height at which they end."""
+    x, y = MARGIN / fig.get_figwidth(), 1 - 0.24 / fig.get_figheight()
+    place = {"ha": "left", "va": "top"}
+    out = {"title": fig.text(x, y, title, fontsize=15.5, weight="bold", color=t["ink"], **place)}
+    y -= _text_height(fig, title, 15.5, 1.22, 6)
+    if subtitle:
+        style = {"fontsize": 10.5, "color": t["ink2"], "linespacing": 1.35}
+        out["subtitle"] = fig.text(x, y, subtitle, **style, **place)
+        y -= _text_height(fig, subtitle, 10.5, 1.35, 10)
+    if key:
+        out["key"] = fig.legend(
+            handles=key,
+            loc="upper left",
+            bbox_to_anchor=(x, y),
+            bbox_transform=fig.transFigure,
+            ncol=key_cols or len(key),
+            frameon=False,
+            borderaxespad=0,
+            borderpad=0,
+            fontsize=9.5,
+            handlelength=1.7,
+            handleheight=0.9,
+            handletextpad=0.6,
+            columnspacing=2.0,
+            labelcolor=t["ink2"],
+        )
+        fig.canvas.draw()
+        y = out["key"].get_window_extent().transformed(fig.transFigure.inverted()).y0
+    return out, y
+
+
+def _place_plots(fig, axes, top: float, base: float, gutter: float, wspace: float) -> None:
+    """Equal plots side by side between two heights, with the room for their labels and titles."""
+    width, height = fig.get_size_inches()
+    margin, n = MARGIN / width, len(axes)
+    for _ in range(2):  # tick labels can change once the plots take their final size
+        fig.canvas.draw()
+        hangs = [_overhang(ax, fig.canvas.get_renderer()) for ax in axes]
+        left = margin + hangs[0][0] / fig.dpi / width
+        bottom = base + max(h[1] for h in hangs) / fig.dpi / height
+        upper = top - 14 / 72 / height - max(h[2] for h in hangs) / fig.dpi / height
+        panel = (1 - margin - left - n * gutter / width - (n - 1) * wspace / width) / n
+        for k, ax in enumerate(axes):
+            x = left + k * (panel + (gutter + wspace) / width)
+            ax.set_position([x, bottom, panel, upper - bottom])
+
+
 def compose(
     fig,
     axes,
@@ -298,70 +352,16 @@ def compose(
     the plots of a row. Call it after the axes are drawn and formatted, and add direct labels
     afterwards. Returns the artists.
     """
-    axes = list(np.atleast_1d(axes))
+    out, top = _header(fig, t, title, subtitle, key, key_cols)
     width, height = fig.get_size_inches()
-    pt = 1 / 72
-    x0, y = MARGIN / width, 1 - 0.24 / height
-    out = {
-        "title": fig.text(
-            x0, y, title, fontsize=15.5, weight="bold", color=t["ink"], ha="left", va="top"
-        )
-    }
-    y -= (15.5 * 1.22 * (title.count("\n") + 1) + 6) * pt / height
-    if subtitle:
-        out["subtitle"] = fig.text(
-            x0, y, subtitle, fontsize=10.5, color=t["ink2"], ha="left", va="top", linespacing=1.35
-        )
-        y -= (10.5 * 1.35 * (subtitle.count("\n") + 1) + 10) * pt / height
-    if key:
-        out["key"] = fig.legend(
-            handles=key,
-            loc="upper left",
-            bbox_to_anchor=(x0, y),
-            bbox_transform=fig.transFigure,
-            ncol=key_cols or len(key),
-            frameon=False,
-            borderaxespad=0,
-            borderpad=0,
-            fontsize=9.5,
-            handlelength=1.7,
-            handleheight=0.9,
-            handletextpad=0.6,
-            columnspacing=2.0,
-            labelcolor=t["ink2"],
-        )
-        fig.canvas.draw()
-        y = out["key"].get_window_extent().transformed(fig.transFigure.inverted()).y0
     base = 0.16 / height
     if source:
-        out["source"] = fig.text(
-            x0,
-            base,
-            source,
-            fontsize=8.5,
-            color=t["muted"],
-            ha="left",
-            va="bottom",
-            linespacing=1.3,
-        )
-        base += (8.5 * 1.3 * (source.count("\n") + 1) + 14) * pt / height
+        style = {"fontsize": 8.5, "color": t["muted"], "linespacing": 1.3}
+        out["source"] = fig.text(MARGIN / width, base, source, ha="left", va="bottom", **style)
+        base += _text_height(fig, source, 8.5, 1.3, 14)
     else:
-        base += 8 * pt / height
-    n = len(axes)
-    for _ in range(2):  # tick labels can change once the plots take their final size
-        fig.canvas.draw()
-        hangs = [_overhang(ax, fig.canvas.get_renderer()) for ax in axes]
-        left = x0 + hangs[0][0] / fig.dpi / width
-        bottom = base + max(h[1] for h in hangs) / fig.dpi / height
-        top = y - 14 * pt / height - max(h[2] for h in hangs) / fig.dpi / height
-        panel = (1 - MARGIN / width - left - n * gutter / width - (n - 1) * wspace / width) / n
-        for k, ax in enumerate(axes):
-            ax.set_position([
-                left + k * (panel + (gutter + wspace) / width),
-                bottom,
-                panel,
-                top - bottom,
-            ])
+        base += 8 / 72 / height
+    _place_plots(fig, list(np.atleast_1d(axes)), top, base, gutter, wspace)
     return out
 
 

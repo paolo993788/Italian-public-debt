@@ -4,5 +4,6 @@ packages <- c("IRkernel", "ggplot2", "jsonlite", "lmtest", "mFilter", "sandwich"
 missing <- setdiff(packages, rownames(installed.packages()))
 if (length(missing) > 0) install.packages(missing, repos = "https://cloud.r-project.org")
 
-# Register the R kernel for Jupyter and Visual Studio Code (requires Jupyter on the PATH, e.g. the project's .venv activated).
+# Register the R kernel for Jupyter and Visual Studio Code. This needs Jupyter on the PATH: activate
+# the .venv of the project first.
 IRkernel::installspec(name = "ir", displayname = "R")
