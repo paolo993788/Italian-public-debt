@@ -24,14 +24,17 @@ import pandas as pd
 
 @dataclass(frozen=True)
 class VAR1:
+    """An estimated VAR(1) in deviations from the mean of the process."""
+
     names: list
-    mean: np.ndarray           # unconditional mean of the process
+    mean: np.ndarray  # unconditional mean of the process
     A: np.ndarray
-    residuals: np.ndarray      # centred and rescaled, one row per year: the shocks to resample
+    residuals: np.ndarray  # centred and rescaled, one row per year: the shocks to resample
     sample: str
 
     @property
     def stable(self) -> bool:
+        """Whether the effect of a shock dies out."""
         return bool(np.max(np.abs(np.linalg.eigvals(self.A))) < 1.0)
 
     @property
@@ -40,16 +43,21 @@ class VAR1:
         return self.residuals.T @ self.residuals / len(self.residuals)
 
     def last_deviation(self, frame: pd.DataFrame) -> np.ndarray:
+        """Distance of the last complete year from the mean."""
         return frame[self.names].dropna().iloc[-1].to_numpy() - self.mean
 
 
 def fit_var1(frame: pd.DataFrame, columns=("real_growth", "inflation", "long_rate")) -> VAR1:
+    """Estimate the VAR(1) equation by equation on the complete years of `frame`."""
     data = frame[list(columns)].dropna()
     x = data.to_numpy(dtype=float)
     Y, X = x[1:], np.column_stack([np.ones(len(x) - 1), x[:-1]])
     n, k = X.shape
     if n <= k:
-        raise ValueError(f"a VAR(1) in {len(columns)} variables needs more than {k + 1} complete years, got {n + 1}")
+        raise ValueError(
+            f"a VAR(1) in {len(columns)} variables needs more than {k + 1} complete years, got "
+            f"{n + 1}"
+        )
     coefficients = np.linalg.lstsq(X, Y, rcond=None)[0]
     constant, A = coefficients[0], coefficients[1:].T
     residuals = (Y - X @ coefficients) * np.sqrt(n / (n - k))

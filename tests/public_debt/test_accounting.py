@@ -3,7 +3,8 @@
 import numpy as np
 import pytest
 
-from public_debt import accounting, synthetic
+from public_debt import accounting
+from public_debt.data import synthetic
 
 
 @pytest.fixture(scope="module")
@@ -15,7 +16,9 @@ def test_decomposition_closes_the_identity(fiscal):
     dec = accounting.debt_decomposition(fiscal)
     total = dec["primary deficit"] + dec["snowball"] + dec["stock-flow adjustment"]
     np.testing.assert_allclose(total, dec["change in debt"], atol=1e-14)
-    np.testing.assert_allclose(dec["snowball"], dec["interest"] + dec["real growth"] + dec["inflation"], atol=1e-15)
+    np.testing.assert_allclose(
+        dec["snowball"], dec["interest"] + dec["real growth"] + dec["inflation"], atol=1e-15
+    )
 
 
 def test_stock_flow_adjustment_is_recovered(fiscal):
@@ -35,42 +38,62 @@ def test_counterfactual_without_changes_reproduces_history(fiscal):
 
 def test_counterfactual_higher_primary_balance_lowers_debt(fiscal):
     base = accounting.counterfactual(fiscal, 2000)
-    better = accounting.counterfactual(fiscal, 2000, primary_balance=fiscal["primary_balance"] + 0.01)
+    better = accounting.counterfactual(
+        fiscal, 2000, primary_balance=fiscal["primary_balance"] + 0.01
+    )
     assert np.all(better < base)
-    # One point more of primary balance for one year lowers the next debt ratio by exactly one point.
+    # One point more of primary balance for one year lowers the next debt ratio by exactly one
+    # point.
     assert base.iloc[0] - better.iloc[0] == pytest.approx(0.01, abs=1e-14)
 
 
 def test_stabilising_primary_balance_formula():
     assert accounting.stabilising_primary_balance(1.0, 0.05, 0.0, 0.0) == pytest.approx(0.05)
-    assert accounting.stabilising_primary_balance(1.2, 0.03, 0.01, 0.02) == pytest.approx(1.2 * (0.03 - 0.0302) / 1.0302)
-
+    assert accounting.stabilising_primary_balance(1.2, 0.03, 0.01, 0.02) == pytest.approx(
+        1.2 * (0.03 - 0.0302) / 1.0302
+    )
 
 
 def test_primary_balance_gap_is_the_fall_in_debt_before_stock_flow_adjustments(fiscal):
     gap = accounting.primary_balance_gap(fiscal)
     dec = accounting.debt_decomposition(fiscal)
-    # the stabilising balance is the snowball of the Commission's decomposition, so the gap closes the identity
+    # the stabilising balance is the snowball of the Commission's decomposition, so the gap closes
+    # the identity
     np.testing.assert_allclose(gap["debt-stabilising primary balance"], dec["snowball"], atol=1e-14)
-    np.testing.assert_allclose(gap["gap"], dec["stock-flow adjustment"] - dec["change in debt"], atol=1e-14)
+    np.testing.assert_allclose(
+        gap["gap"], dec["stock-flow adjustment"] - dec["change in debt"], atol=1e-14
+    )
 
 
 def test_primary_balance_at_the_stabilising_level_keeps_the_ratio_constant(fiscal):
-    # Limiting case: with pb = pb* and no stock-flow adjustment the gap is zero and the ratio stays at d0.
+    # Limiting case: with pb = pb* and no stock-flow adjustment the gap is zero and the ratio stays
+    # at d0.
     f, d0 = fiscal.copy(), 1.2
     gamma = (1 + f["real_growth"]) * (1 + f["inflation"]) - 1
     f["debt"] = d0
     f["interest"] = d0 * f["effective_rate"] / (1 + gamma)
-    f["primary_balance"] = accounting.stabilising_primary_balance(d0, f["effective_rate"], f["real_growth"], f["inflation"])
+    f["primary_balance"] = accounting.stabilising_primary_balance(
+        d0, f["effective_rate"], f["real_growth"], f["inflation"]
+    )
     np.testing.assert_allclose(accounting.primary_balance_gap(f)["gap"], 0.0, atol=1e-15)
-    path = accounting.replay(d0, f["effective_rate"], f["real_growth"], f["inflation"], f["primary_balance"], np.zeros(len(f)))
+    path = accounting.replay(
+        d0,
+        f["effective_rate"],
+        f["real_growth"],
+        f["inflation"],
+        f["primary_balance"],
+        np.zeros(len(f)),
+    )
     np.testing.assert_allclose(path, d0, rtol=1e-12)
 
 
 def test_carry_forward_is_the_replay_that_spends_the_interest_saving(fiscal):
-    # A replay that ends in 2005 is carried forward with the observed changes in the ratio; by the identity this
-    # equals replaying from its 2005 value with the primary balance lowered by the interest-growth saving.
-    cf = accounting.counterfactual(fiscal, 1999, primary_balance=fiscal["primary_balance"].loc[2000:2005] + 0.01)
+    # A replay that ends in 2005 is carried forward with the observed changes in the ratio; by the
+    # identity this equals replaying from its 2005 value with the primary balance lowered by the
+    # interest-growth saving.
+    cf = accounting.counterfactual(
+        fiscal, 1999, primary_balance=fiscal["primary_balance"].loc[2000:2005] + 0.01
+    )
     path = accounting.carry_forward(cf.loc[:2005], fiscal["debt"], 2005)
     assert list(path.index) == list(fiscal.loc[2000:].index)
     np.testing.assert_allclose(path.loc[:2005], cf.loc[:2005], rtol=0, atol=0)
@@ -79,10 +102,27 @@ def test_carry_forward_is_the_replay_that_spends_the_interest_saving(fiscal):
     gamma = (1 + w["real_growth"]) * (1 + w["inflation"]) - 1
     saving = distance * (w["effective_rate"] - gamma) / (1 + gamma)
     sfa = accounting.debt_decomposition(fiscal)["stock-flow adjustment"].loc[2006:]
-    replayed = accounting.replay(cf.loc[2005], w["effective_rate"], w["real_growth"], w["inflation"],
-                                 w["primary_balance"] - saving, sfa)
+    replayed = accounting.replay(
+        cf.loc[2005],
+        w["effective_rate"],
+        w["real_growth"],
+        w["inflation"],
+        w["primary_balance"] - saving,
+        sfa,
+    )
     np.testing.assert_allclose(path.loc[2006:], replayed, rtol=1e-12)
     np.testing.assert_allclose(fiscal.loc[2006:, "debt"] - path.loc[2006:], distance, rtol=1e-12)
+
+
+def test_path_stops_at_the_target_or_at_the_limit():
+    # With no differential the debt falls by the primary balance every year.
+    path = accounting.path_to(1.0, 1.1, differential=0.0, balance=0.03)
+    np.testing.assert_allclose(path, [1.1, 1.07, 1.04, 1.01, 0.98])
+    assert accounting.path_to(1.0, 0.9, 0.01, 0.0) == [0.9]  # already below
+    rising = accounting.path_to(1.0, 1.2, differential=0.02, balance=0.01, limit=5)
+    assert len(rising) == 6 and rising[-1] > rising[0]
+    assert rising[1] == pytest.approx(1.2 * 1.02 - 0.01)
+
 
 def test_by_period_sums_years(fiscal):
     dec = accounting.debt_decomposition(fiscal)

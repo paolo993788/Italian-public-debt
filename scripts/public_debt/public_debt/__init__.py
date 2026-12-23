@@ -1,11 +1,18 @@
 """Italian public debt and GDP: accounting, fiscal analysis and debt sustainability.
 
-The compiled extension ``public_debt._core`` projects the debt ratio and runs
-the stochastic debt sustainability analysis (Monte Carlo fan charts and
-fiscal-adjustment grids). The Python modules load official data (Eurostat,
-IMF), decompose debt dynamics, estimate cyclically adjusted balances and
-fiscal reaction functions, fit the VAR used for the shocks and decompose
-GDP growth.
+In reading order:
+
+- `data`: official loaders by source, and synthetic stand-ins with the same functions;
+- `accounting`: identity of the debt ratio, contributions to its change and counterfactual paths;
+- `history`: long-run datasets, eras, rises and falls since 1861;
+- `growth`: where the growth of GDP per capita comes from;
+- `fiscal`: cyclical adjustment, fiscal stance and fiscal reaction functions;
+- `fiscal_space`: panel estimates, debt limits and sovereign spreads;
+- `var` and `dsa`: shocks, projections, fan charts and size of an adjustment, with the C++ engine;
+- `charts`: style, shared elements and one module with the figures of each notebook;
+- `notebook`: what every notebook does at the start, after a chart and after a table.
+
+The compiled extension `public_debt._core` projects the debt ratio and runs the simulations.
 """
 
 __version__ = "0.1.0"
