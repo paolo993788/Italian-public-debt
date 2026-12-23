@@ -2,7 +2,7 @@
 
 <div align="justify">
 
-Python package with a C++17 engine (pybind11) to analyse Italy's public debt: debt-dynamics decomposition and counterfactuals, a long-run history of the debt since 1968, cyclically adjusted balances and fiscal reaction functions, growth accounting, deterministic projections, a stochastic debt sustainability analysis (Monte Carlo fan charts and the fiscal adjustment that reaches a given risk), and panel estimates of fiscal fatigue, debt limits and sovereign spreads. It downloads official data from Eurostat, the IMF and the European Commission (AMECO).
+Python package with a C++17 engine (pybind11) to analyse Italy's public debt: debt-dynamics decomposition and counterfactuals, a history of the debt since 1861, cyclically adjusted balances and fiscal reaction functions, growth accounting, deterministic projections, a stochastic debt sustainability analysis (Monte Carlo fan charts and the fiscal adjustment that reaches a given risk), and panel estimates of fiscal fatigue, debt limits and sovereign spreads. It downloads official data from Eurostat, the IMF and the European Commission (AMECO), and the historical series of the Osservatorio CPI.
 
 ## Requirements
 
@@ -51,13 +51,13 @@ In Visual Studio Code, install the *Python*, *Jupyter* and *C/C++* extensions, s
 | `GGXWDG_NGDP` | IMF DataMapper (World Economic Outlook) | Gross debt, % of GDP (for Italy from 1988, with projections) |
 | `d`, `pb`, `ie`, `rev`, `prim_exp`, `rgc`, `rltir` | IMF DataMapper, *Public Finances in Modern History* (Mauro, Romeu, Binder and Zaman, 2015) | Debt, primary balance, interest, revenue and primary expenditure (% of GDP), real growth and real long-term interest rate; Italy from 1861 and 16 peers. National sources whose coverage changes over time (Italy: central government until 1967, general government from 1968); ratios on the GDP estimates of the time |
 | `1.0.319.0.UDGG`, `1.1.0.0.OVGD`, `3.1.0.0.PVGD` | European Commission, AMECO (bulk file `ameco0.zip`) | General government gross debt (% of GDP, ESA 2010), real GDP and GDP deflator from 1960; the last years of each release are forecasts |
-| `data/external/debt_1861.csv` (optional) | User-provided, for example the Bank of Italy series of Francese and Pace (2008) | Columns `year,debt_pct`; read if present, never downloaded or committed |
+| `serie_storiche.xlsx` | Osservatorio CPI (Università Cattolica), [historical series](https://osservatoriocpi.unicatt.it/risorse/serie-storiche.html), workbook of March 2026 | Italy since 1861: GDP at current and 2020 prices (Bank of Italy until 1959, AMECO 1960-1994, Istat from 1995), gross debt, in total and in foreign currency (Bank of Italy), primary balance and interest (IMF until 1979, Bank of Italy 1980-1994, Istat from 1995), residents. The loader finds the current workbook on the page and reads it with the standard library |
 
-Downloads are cached in `data/raw/` (ignored by Git); `PUBLIC_DEBT_DATA_DIR` changes the base folder. Eurostat, IMF and AMECO data may be reused with acknowledgement of the source. Codes are selected after download; if Eurostat renames a code, the error message lists the available ones.
+Downloads are cached in `data/raw/` (ignored by Git); `PUBLIC_DEBT_DATA_DIR` changes the base folder. Eurostat, IMF and AMECO data may be reused with acknowledgement of the source; the workbook of the Osservatorio CPI is downloaded from its page and is not redistributed here. Codes are selected after download; if Eurostat renames a code, the error message lists the available ones.
 
 ## Outputs
 
-Figures and tables in `outputs/debt_history/`, `outputs/public_accounts/`, `outputs/growth_drivers/`, `outputs/sustainability/`, `outputs/fiscal_space/` and `outputs/debt_roots/`.
+Figures and tables in `outputs/debt_history/`, `outputs/public_accounts/`, `outputs/growth_drivers/`, `outputs/sustainability/`, `outputs/fiscal_space/`, `outputs/debt_roots/` and `outputs/debt_since_1861/`.
 
 The README charts are drawn by `python -m public_debt.readme_figures` (official data; `--synthetic` for an offline check) and saved in a light and a dark variant in `docs/figures/`, the only generated files committed to the repository. The elements that they share with the notebooks (stacked contributions, fan charts, spreads, source notes) are in `public_debt/charts.py`, and the style of all charts in `public_debt/figstyle.py` ([figure guide](../../docs/figure-style.md)).
 
@@ -68,6 +68,8 @@ The README charts are drawn by `python -m public_debt.readme_figures` (official 
 **Debt decomposition** (`public_debt/accounting.py`): $d_t - d_{t-1} = -pb_t + d_{t-1}(i_t-\gamma_t)/(1+\gamma_t) + sfa_t$, with the snowball split into interest $d_{t-1}i_t/(1+\gamma_t)$, real growth $-d_{t-1}g_t/(1+\gamma_t)$ and inflation $-d_{t-1}\pi_t(1+g_t)/(1+\gamma_t)$ effects (European Commission convention). The effective rate is interest paid over the previous year's debt, $i_t = \text{int} _ t(1+\gamma_t)/d_{t-1}$; the stock-flow adjustment is the residual. Counterfactuals replay the identity with modified components and observed stock-flow adjustments.
 
 **Long-run history** (`public_debt/history.py`): `long_run_fiscal` joins three sources into one dataset for the identity above. Until 1994 it takes the debt ratio, real growth and the GDP deflator from AMECO and the primary balance and interest from the IMF FPP; from 1995 it takes Eurostat. The FPP flows are moved to the AMECO GDP basis with $k_t = d^{\text{AMECO}} _ t / d^{\text{FPP}} _ t$, which assumes that both sources measure the same debt and differ only in GDP ($k$ is 0.94-0.99 for Italy in 1968-1994). The series start in the year of the last change of perimeter (1968 for Italy), found by `coverage_breaks` as a simultaneous jump of at least 8 points of GDP in revenue and primary expenditure. Before 1995 the stock-flow adjustment is a residual. The module also sums the contributions by era, ranks cumulative primary balances across countries with a flag for perimeter changes, estimates the fiscal reaction by regime and measures the effect on the debt of financial transactions below the line (net acquisition of assets, minus net incurrence of liabilities for instruments that are not debt).
+
+**History since Unification** (`public_debt/history.py`): `since_unification` takes the workbook of the Osservatorio CPI until 1994 and Eurostat from 1995, without rescaling, because the two sources agree on the years that they share (at most 0.4 points of GDP on the debt). `turning_points` finds the alternating peaks and troughs of a series that are at least a given distance apart (15 points of GDP in notebook 7), in one pass, and `phases` lists the rises and falls between them. `phase_contributions` applies the identity above to each phase, and `fall_drivers` names what lowered the ratio most: the primary balance, growth and inflation net of interest, or the stock-flow adjustment. Until 1967 the balances cover central government and the debt general government, so the stock-flow adjustment includes the balance of the other levels of government.
 
 **Fiscal analysis** (`public_debt/fiscal.py`): Hodrick-Prescott output gap ($\lambda = 100$; the trend solves a linear system with five diagonals, in linear time), cyclically adjusted balance with semi-elasticity 0.55, fiscal stance as the change in the cyclically adjusted primary balance, Bohn (1998) fiscal reaction function with Newey-West standard errors, optional indicator variables for exceptional years and sample restrictions.
 
@@ -110,6 +112,9 @@ Run `python -m pytest tests/public_debt` from the repository root (about ten sec
 | Nominal growth measured in national currency, not in euro converted at market rates before 1999; real growth in the years without debt data; IMF panels, FPP, AMECO archive and financial transactions read from cached files, with missing codes reported | relative $10^{-6}$; exact |
 | Long-run join: starts at the change of perimeter, FPP flows rescaled by $k$, AMECO debt to 1994, Eurostat unchanged from 1995, gaps in Eurostat growth filled from AMECO; rescaling neutral when the sources agree | relative $10^{-12}$; exact |
 | Long-run decomposition closes the identity, the replay reproduces the observed path, era sums equal the annual sums; the interest-growth differential and the real effective rate are zero in limiting cases | $10^{-12}$ to $10^{-9}$ |
+| Historical workbook: units, growth and effective rate of a workbook written for the test, text in shared strings, missing series and sheets reported; the current link read from the page and the file from the cache | relative $10^{-6}$; exact |
+| History since 1861: the workbook unchanged until 1994 and Eurostat from 1995, growth of the first Eurostat year from the workbook, GDP per head built from real growth and residents | exact; relative $10^{-12}$ |
+| Turning points alternate, differ by at least the threshold and are the extremes of the values between them, on a known path and on 50 random walks; consecutive phases share a turning point, and the contributions to a phase add up to its change | exact; $10^{-10}$ |
 | Counterfactual with $i = \gamma$, no primary balance and no stock-flow adjustment keeps the ratio constant; a partial override equals the full override over the same years, and a missing value in an override propagates | relative $10^{-12}$; exact |
 | Coverage breaks found only for same-direction jumps; cumulative primary balances ranked and flagged; below-the-line signs for debt and non-debt instruments | exact; relative $10^{-6}$ |
 | Debt-stabilising primary balance equals the snowball and its gap to the actual balance equals the stock-flow adjustment minus the change in the ratio; at the stabilising level the gap is zero and the replay keeps the ratio constant | $10^{-14}$ to $10^{-15}$; relative $10^{-12}$ |
@@ -117,8 +122,8 @@ Run `python -m pytest tests/public_debt` from the repository root (about ten sec
 | Peers' median uses the same coverage rule as the ranking of cumulative primary balances | exact |
 | Chart layout: the colour key sits between the subtitle and the plot; end labels do not overlap and displaced labels are linked to their lines | exact (rendered positions) |
 | Palette: every categorical colour within the lightness band of its mode, with chroma of at least 0.10 and contrast of at least 3:1; neighbours separated by OKLab ΔE of at least 15 (normal vision) and 8 (simulated protanopia and deuteranopia) | exact thresholds |
-| README layout: title, subtitle, key, plot and source in reading order on one left edge, the label margin kept free; the five README figures draw on synthetic data without text overflowing the canvas | 3 pixels; exact |
-| Shared chart elements: stacked contributions add up to the net change, a fan opens from the last observation, the explained and unexplained parts of a spread add up to it, events are labelled only in years with data | exact (drawn coordinates) |
+| README layout: title, subtitle, key, plot and source in reading order on one left edge, the label margin kept free; the six README figures draw on synthetic data without text overflowing the canvas | 3 pixels; exact |
+| Shared chart elements: stacked contributions add up to the net change, a fan opens from the last observation, the explained and unexplained parts of a spread add up to it, events are labelled only in years with data; one band for each fall of the debt, in the colour of its driver | exact (drawn coordinates) |
 | Documents: justified prose, relative links, tables with an explicit alignment, formulas that GitHub renders unchanged | exact |
 | Fiscal reaction by regime recovers known responses (0 and 0.05) from simulated data | 0.01 (sampling error) |
 | Within estimator equals the dummy-variable regression, with and without year effects; entity and year effects reproduce the fitted values | relative $10^{-9}$, absolute $10^{-10}$ |
@@ -143,12 +148,13 @@ Run `python -m pytest tests/public_debt` from the repository root (about ten sec
 | Adjustment plans: path by path, the debt predicted from one simulation vs a separate simulation of 16 plans with the same shocks, relative to the starting ratio and to an earlier year; 1 vs 3 threads | $10^{-13}$; bitwise |
 | Effect of a plan without shocks vs the sum $\sum_t \min(t, n) m^{T-t}$; argument validation | $10^{-12}$; exact |
 
-**Mutation check.** Deliberate bugs were injected one at a time, 28 in the engine and 26 in the Python package, and each makes the tests fail:
+**Mutation check.** Deliberate bugs were injected one at a time, 28 in the engine and 42 in the Python package, and each makes the tests fail:
 
 - **Projection:** nominal growth added instead of compounded, in the snowball or in the debt equation; interest or the snowball not deflated by nominal growth; the market rate lagged one year.
 - **Shocks:** random streams that restart in each block; paths lost in the last block; a residual vector never drawn; the VAR matrix transposed; the new growth deviation used in the inflation equation; the last observed deviations ignored; noise with the wrong size or sign, or equal in every year; no floor on the market rate.
 - **Fiscal behaviour:** no stabilisers, no reaction to debt, or a reaction to its level instead of its change; interest on the debt at the end of the year; stock-flow adjustments ignored.
 - **Plans:** the years of a plan counted from zero, a plan that never stops, an effect without the snowball, a reference year that is ignored, a simulation one year short.
+- **History since 1861:** the workbook used one year too long, the first Eurostat year without growth, a peak or a trough that is not restarted, the last phase lost, the flows of the starting year counted, the largest rise taken for the driver of a fall, interest over the debt of the same year, inflation as a difference of rates, a missing series accepted.
 - **Python:** a VAR without a constant, residuals that are not rescaled, wrong ranks in the percentiles or in the required step, a multiplier that never fades, wrong weights at the ends of the HP filter, the smallest instead of the largest crossing of the debt limit, the average year effect lost, AMECO codes that match only in part.
 
 **Sanitizers.** The same tests pass under two sanitizer builds:
@@ -190,6 +196,8 @@ The annual step that reaches a given risk, which was read off the grid before, t
 
 ## References
 
+- Astore, M. and Fratianni, M. (2019). 'We can't pay': how Italy dealt with war debts after World War I. *Financial History Review*, 26(2), 197-222.
+- Balassone, F., Francese, M. and Pace, A. (2011). Public debt and economic growth in Italy. Banca d'Italia, Quaderni di storia economica 11.
 - Balassone, F., Francese, M. and Pace, A. (2013). Public debt and economic growth: Italy's first 150 years. *The Oxford Handbook of the Italian Economy since Unification*.
 - Bernoth, K., von Hagen, J. and Schuknecht, L. (2012). Sovereign risk premiums in the European government bond market. *Journal of International Money and Finance*, 31(5), 975-995.
 - Blackman, D. and Vigna, S. (2021). Scrambled linear pseudorandom number generators. *ACM TOMS*, 47(4) (public-domain xoshiro256** reference code).

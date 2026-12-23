@@ -1,6 +1,6 @@
-"""How Italy's public debt was built: long-run debt accounting since the 1960s.
+"""Long-run debt accounting: how Italy's public debt was built since the 1960s, and how it rose and fell since 1861.
 
-Three official sources are joined into one annual dataset on a consistent basis:
+For the years since the 1960s three official sources are joined into one annual dataset on a consistent basis:
 
 * IMF *Public Finances in Modern History* (FPP; Mauro, Romeu, Binder and Zaman, 2015): primary
   balance and interest as published by national sources. For Italy the flows refer to central
@@ -18,6 +18,10 @@ keeps the published ratios, as a robustness check). The result has the columns u
 `accounting`, so the debt-dynamics identity, the decomposition by era and the counterfactual
 replays apply unchanged, and the identity closes exactly by construction of the stock-flow
 adjustment.
+
+`since_unification` goes back to 1861 with the reconstruction of the Osservatorio CPI, joined to Eurostat in 1995, and
+`phases` splits any debt series into rises and falls of a minimum size, whose drivers `phase_contributions` measures with
+the same identity.
 
 The other functions compare primary balances across countries over a window, flagging changes of
 perimeter, measure the government's financial transactions that move the debt without passing
@@ -99,6 +103,73 @@ def long_run_fiscal(fpp: pd.DataFrame, macro: pd.DataFrame, recent: pd.DataFrame
 def era_contributions(fiscal_data: pd.DataFrame, periods: dict) -> pd.DataFrame:
     """Cumulative contributions to the change in the debt ratio by period, percentage points of GDP."""
     return 100 * accounting.by_period(accounting.debt_decomposition(fiscal_data), periods)
+
+
+def since_unification(workbook: pd.DataFrame, recent: pd.DataFrame) -> pd.DataFrame:
+    """Annual fiscal dataset from 1861: data.historical_series until the year before `recent` (data.fiscal_dataset) starts.
+
+    The two sources agree on the years they share, up to revisions, and join without rescaling; the growth rates of the
+    first Eurostat year, which Eurostat publishes from the second, come from the workbook. Besides the columns of
+    data.fiscal_dataset used by `accounting`, the result has `foreign_debt` (fraction of GDP) and `gdp_per_head`
+    (EUR at 2020 prices for each resident on 1 January).
+    """
+    join = int(recent.index.min())
+    columns = ["debt", "primary_balance", "interest", "balance", "real_growth", "nominal_growth", "inflation", "effective_rate"]
+    out = pd.concat([workbook.loc[:join - 1, columns], recent[columns]])
+    out = out.fillna(workbook[columns].reindex(out.index))
+    real_gdp = workbook["real_gdp"].iloc[0] * (1 + out["real_growth"]).fillna(1.0).cumprod()
+    out["foreign_debt"] = workbook["foreign_debt"].reindex(out.index)
+    out["gdp_per_head"] = 1000 * real_gdp / workbook["population"].reindex(out.index)      # EUR million over thousands
+    out.index = out.index.astype(int)
+    out.index.name = "year"
+    out.attrs["source"] = f"{workbook.attrs.get('source', 'historical series')} to {join - 1}; Eurostat from {join}"
+    return out
+
+
+def turning_points(series: pd.Series, minimum: float) -> list:
+    """Years of the alternating peaks and troughs of a series, each at least `minimum` away from the one before.
+
+    A year is a peak if the series then falls by at least `minimum` before exceeding it, and the opposite for a trough.
+    The list starts from the extreme before the first move of that size and ends with the extreme reached since the last
+    reversal, which later data can still change.
+    """
+    years, direction = [], 0                                # of the current move: 1 up, -1 down, 0 not known yet
+    high = low = series.index[0]
+    for year, value in series.items():
+        high = year if value >= series[high] else high
+        low = year if value <= series[low] else low
+        if direction >= 0 and series[high] - value >= minimum:
+            years.append(high)
+            direction, low = -1, year
+        elif direction <= 0 and value - series[low] >= minimum:
+            years.append(low)
+            direction, high = 1, year
+    if direction:
+        years.append(high if direction > 0 else low)
+    return [int(y) for y in years]
+
+
+def phases(debt: pd.Series, minimum: float = 0.15) -> pd.DataFrame:
+    """Rises and falls of the debt ratio by at least `minimum` (fraction of GDP) between its `turning_points`.
+
+    One row for each phase, labelled "1894-1913": the years of its two turning points, the change and the change per year.
+    """
+    points = turning_points(debt.dropna(), minimum)
+    rows = {f"{a}-{b}": (a, b, debt[b] - debt[a], (debt[b] - debt[a]) / (b - a)) for a, b in zip(points, points[1:])}
+    return pd.DataFrame.from_dict(rows, orient="index", columns=["from", "to", "change", "change per year"])
+
+
+def phase_contributions(fiscal_data: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
+    """Contributions to the change in the debt ratio in each row of `phases`, percentage points of GDP.
+
+    The flows of a phase are those of the years after its first turning point."""
+    return era_contributions(fiscal_data, {k: (int(a) + 1, int(b)) for k, a, b in table[["from", "to"]].itertuples()})
+
+
+def fall_drivers(contributions: pd.DataFrame) -> pd.Series:
+    """What lowered the debt ratio most in each row of `phase_contributions`: the budget ("primary deficit"), growth and
+    inflation net of interest ("snowball") or the operations outside the budget ("stock-flow adjustment")."""
+    return contributions[["primary deficit", "snowball", "stock-flow adjustment"]].idxmin(axis=1)
 
 
 def interest_growth_differential(fiscal_data: pd.DataFrame) -> pd.Series:

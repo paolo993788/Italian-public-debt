@@ -26,9 +26,9 @@ Sources (free reuse with acknowledgement of the source):
   download (https://ec.europa.eu/economy_finance/db_indicators/ameco/documents/ameco0.zip):
   general government gross debt (EDP), real GDP and GDP deflator from 1960, on the current
   national-accounts basis; the last years of each vintage are Commission forecasts.
-* **Optional long-run series**: a CSV placed in ``data/external/`` with the historical
-  debt ratio since 1861 published by the Bank of Italy (Francese and Pace, 2008), columns
-  ``year,debt_pct``. It is read if present and never downloaded automatically.
+* **Osservatorio CPI** (Università Cattolica), historical series of Italy's public finances since 1861,
+  workbook linked in https://osservatoriocpi.unicatt.it/risorse/serie-storiche.html: GDP and debt from the Bank
+  of Italy, AMECO and Istat, budget balances from the IMF until 1979, the Bank of Italy and Istat.
 
 Downloads are cached in ``data/raw/`` (ignored by Git); ``PUBLIC_DEBT_DATA_DIR`` changes
 the base folder. Dataset and item codes are selected after download, and a missing code
@@ -40,12 +40,15 @@ Units: fiscal ratios are returned as fractions of GDP (0.05 = 5%) and rates as d
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
+import re
 import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 import numpy as np
 import pandas as pd
@@ -53,6 +56,11 @@ import pandas as pd
 EUROSTAT_URL = "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/{dataset}?{query}"
 IMF_URL = "https://www.imf.org/external/datamapper/api/v1/{indicator}/{countries}"
 AMECO_URL = "https://ec.europa.eu/economy_finance/db_indicators/ameco/documents/ameco0.zip"
+OCPI_PAGE = "https://osservatoriocpi.unicatt.it/risorse/serie-storiche.html"
+# Workbook of the Osservatorio CPI: identifier of a series -> name. Levels in EUR million (GDP at 2020 prices in
+# real_gdp), balances in percent of GDP, residents on 1 January in thousands.
+OCPI_SERIES = {"POP": "population", "A": "real_gdp", "B": "gdp", "C": "debt", "G": "primary_balance", "I": "interest",
+               "W": "foreign_debt"}
 # IMF Public Finances in Modern History: indicator code -> description (percent of GDP unless stated).
 FPP_INDICATORS = {"d": "gross debt", "pb": "primary balance", "ie": "interest expenditure", "rev": "revenue",
                   "prim_exp": "primary expenditure", "rgc": "real GDP growth (percent)",
@@ -370,15 +378,59 @@ def ameco(codes: dict, country="ITA", refresh=False) -> pd.DataFrame:
     return out
 
 
-def historical_debt(path=None) -> pd.Series | None:
-    """Long-run debt ratio (percent of GDP) from a user-provided CSV with columns year, debt_pct."""
-    path = Path(path) if path else repository_root() / "data" / "external" / "debt_1861.csv"
-    if not path.exists():
-        return None
-    frame = pd.read_csv(path)
-    s = frame.set_index("year")["debt_pct"].astype(float).sort_index()
-    s.attrs["source"] = f"user-provided file {path.name} (for example Bank of Italy, Francese and Pace, 2008)"
-    return s
+def _workbook_rows(path: Path, sheet: str) -> list:
+    """Rows of one sheet of an .xlsx workbook, as dictionaries from column letters to values (text)."""
+    main = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    link = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    with zipfile.ZipFile(path) as book:
+        def parse(member):
+            return ElementTree.fromstring(book.read(member))
+        targets = {r.get("Id"): r.get("Target") for r in parse("xl/_rels/workbook.xml.rels")}
+        sheets = {s.get("name"): targets[s.get(link)] for s in parse("xl/workbook.xml").iter(main + "sheet")}
+        if sheet not in sheets:
+            raise KeyError(f"sheet {sheet!r} not found; available: {sorted(sheets)}")
+        shared = ["".join(t.text or "" for t in item.iter(main + "t")) for item in parse("xl/sharedStrings.xml")]
+        content = parse("xl/" + sheets[sheet].removeprefix("/xl/"))
+    rows = []
+    for row in content.iter(main + "row"):
+        cells = {c.get("r").rstrip("0123456789"): (c.get("t"), c.findtext(main + "v")) for c in row.iter(main + "c")}
+        rows.append({col: shared[int(v)] if kind == "s" else v for col, (kind, v) in cells.items() if v is not None})
+    return rows
+
+
+def historical_series(refresh=False) -> pd.DataFrame:
+    """Italy's public finances and GDP since 1861, from the workbook of the Osservatorio CPI.
+
+    The columns and units of `fiscal_dataset`, so that the functions of `accounting` apply unchanged, plus
+    ``foreign_debt`` (debt in foreign currency, fraction of GDP), ``real_gdp`` (EUR million at 2020 prices) and
+    ``population`` (thousands of residents on 1 January). The flows start in 1862.
+    """
+    folder = cache_dir("ocpi")
+    path = folder / "serie_storiche.xlsx"
+    if refresh or not path.exists():                # the name of the file changes with every update: read it from the page
+        page = download(OCPI_PAGE, folder / "serie-storiche.html").read_text(encoding="utf-8", errors="replace")
+        links = re.findall(r'href="([^"]+\.xlsx)"', page)
+        if not links:
+            raise ValueError(f"no workbook linked in {OCPI_PAGE}")
+        download(urllib.parse.urljoin(OCPI_PAGE, urllib.parse.quote(html.unescape(links[0]), safe="/:%")), path)
+    header, *rows = [r for r in _workbook_rows(path, "serie storiche") if r]
+    years = {col: int(v) for col, v in header.items() if v.isdigit()}
+    found = {OCPI_SERIES[key]: pd.Series({y: float(row[col]) for col, y in years.items() if col in row})
+             for row in rows if (key := next(iter(row.values()))) in OCPI_SERIES}
+    if missing := set(OCPI_SERIES.values()) - set(found):
+        raise KeyError(f"series not found in the workbook: {sorted(missing)}")
+    raw = pd.DataFrame(found).sort_index()
+    out = pd.DataFrame({"debt": raw["debt"] / raw["gdp"], "primary_balance": raw["primary_balance"] / 100,
+                        "interest": raw["interest"] / 100})
+    out["balance"] = out["primary_balance"] - out["interest"]
+    out["real_growth"], out["nominal_growth"] = raw["real_gdp"].pct_change(), raw["gdp"].pct_change()
+    out["inflation"] = (1 + out["nominal_growth"]) / (1 + out["real_growth"]) - 1
+    out["effective_rate"] = out["interest"] * (1 + out["nominal_growth"]) / out["debt"].shift(1)
+    out["foreign_debt"] = raw["foreign_debt"] / raw["gdp"]
+    out[["real_gdp", "population"]] = raw[["real_gdp", "population"]]
+    out.index.name = "year"
+    out.attrs["source"] = "Osservatorio CPI on Bank of Italy, Istat, IMF and AMECO data"
+    return out
 
 
 def main(argv=None):
@@ -394,6 +446,8 @@ def main(argv=None):
     structural_indicators(refresh=True)
     government_financial_transactions(args.geo, refresh=True)
     print(f"Eurostat datasets cached in {cache_dir('eurostat')}")
+    long_run = historical_series(refresh=True)
+    print(f"Historical series: {long_run.index.min()}-{long_run.index.max()}")
 
 
 if __name__ == "__main__":

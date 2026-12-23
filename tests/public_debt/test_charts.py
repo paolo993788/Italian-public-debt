@@ -9,7 +9,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
 
-from public_debt import accounting, charts, synthetic  # noqa: E402
+from public_debt import accounting, charts, history, synthetic  # noqa: E402
 from public_debt.figstyle import THEMES, figure_headline, notebook_style  # noqa: E402
 
 
@@ -82,3 +82,23 @@ def test_source_note_sits_under_the_plot_at_the_left_edge_of_the_title():
     assert abs(note.x0 - title.x0) <= 2.0 and note.y1 < ax.get_tightbbox(renderer).y0 and note.y0 >= 0
     charts.source_note(fig, "Source: Eurostat", official=False)
     assert any("not statistics about Italy" in a.get_text() for a in fig.texts)
+
+
+def test_falls_of_the_debt_have_the_colour_of_their_driver():
+    t = THEMES["dark"]
+    debt = pd.Series([1.0, 0.8, 1.2, 0.9, 0.7, 1.1], range(2000, 2006))
+    falls = history.phases(debt).query("change < 0")
+    assert list(falls.index) == ["2000-2001", "2002-2004"]
+    drivers = pd.Series({"2000-2001": "stock-flow adjustment", "2002-2004": "primary deficit"})
+    ax = plt.subplots()[1]
+    charts.debt_falls(ax, debt, falls, drivers, marks=[2002, 2004], t=t)
+    colors = charts.driver_colors(t)
+    assert set(colors) == set(charts.FALL_DRIVERS)
+    spans = [(b.get_x(), b.get_x() + b.get_width(), b.get_facecolor()[:3]) for b in ax.patches]
+    assert spans == [(2000, 2001, colors["stock-flow adjustment"]), (2002, 2004, colors["primary deficit"])]
+    texts = [a.get_text() for a in ax.texts]
+    assert texts == ["\u221220", "\u221250", "2002\n120%", "2004\n70%"]
+    assert [a.get_va() for a in ax.texts[2:]] == ["bottom", "top"]                       # above a peak, below a trough
+    key = charts.debt_falls_key(drivers, t)
+    assert [(k.get_label(), k.get_facecolor()[:3]) for k in key] == [
+        (charts.FALL_DRIVERS[d], colors[d]) for d in ("primary deficit", "stock-flow adjustment")]
