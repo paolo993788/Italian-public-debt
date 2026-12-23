@@ -133,6 +133,33 @@ def public_finances_in_modern_history(first=1861, last=2024, seed=11, break_year
     return out
 
 
+def historical_series(first=1861, last=2024, seed=23) -> pd.DataFrame:
+    """Series shaped like data.historical_series: two wars, the inflation after them and the deficits of 1965-1994 move the
+    debt ratio by tens of points, to about the level at which `fiscal_dataset` starts."""
+    rng = np.random.default_rng(seed)
+    years = pd.Index(np.arange(first, last + 1), name="year")
+    n = years.size
+    war, after = years.isin([*range(1915, 1919), *range(1940, 1945)]), years.isin([*range(1920, 1924), *range(1945, 1949)])
+    g = 0.022 + 0.025 * rng.standard_normal(n) - 0.03 * war
+    pi = 0.015 + 0.02 * rng.standard_normal(n) + 0.25 * after
+    pb = 0.012 + 0.012 * rng.standard_normal(n) - 0.17 * war - 0.042 * ((years >= 1965) & (years <= 1994))
+    sfa, rate = 0.012 * rng.standard_normal(n), 0.045 + 0.008 * rng.standard_normal(n)
+    gamma = (1 + g) * (1 + pi) - 1
+    debt = [0.6]
+    for t in range(1, n):
+        debt.append(max(0.1, debt[-1] * (1 + rate[t]) / (1 + gamma[t]) - pb[t] + sfa[t]))
+    out = pd.DataFrame({"debt": debt, "primary_balance": pb}, index=years)
+    out["interest"] = out["debt"].shift(1) * rate / (1 + gamma)
+    out["balance"] = out["primary_balance"] - out["interest"]
+    out["real_growth"], out["nominal_growth"], out["inflation"], out["effective_rate"] = g, gamma, pi, rate
+    out.iloc[0, 1:] = np.nan            # the flows start one year after the debt
+    out["foreign_debt"] = out["debt"] * np.clip(0.15 + 0.05 * rng.standard_normal(n), 0, 1)
+    out["real_gdp"] = 6.0e4 * np.cumprod(1 + np.where(years > first, g, 0.0))
+    out["population"] = 26000 * 1.005 ** np.arange(n)
+    out.attrs["source"] = LABEL
+    return out
+
+
 def ameco(first=1960, last=2028, seed=12) -> pd.DataFrame:
     """Series shaped like data.ameco(data.AMECO_LONG_RUN): debt (percent), real_gdp and deflator levels."""
     rng = np.random.default_rng(seed)

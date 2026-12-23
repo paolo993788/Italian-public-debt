@@ -144,3 +144,61 @@ def test_reaction_by_regime_recovers_known_responses():
     assert float(out.loc["before", "rho"]) == pytest.approx(0.0, abs=0.01)
     assert float(out.loc["after", "rho"]) == pytest.approx(0.05, abs=0.01)
     assert out.loc["before", "dummies"] == "none" and out.loc["after", "dummies"] == "one-off"
+
+
+def since_1861():
+    workbook, recent = synthetic.historical_series(), synthetic.fiscal_dataset(first=1995, last=2024, seed=5)
+    return workbook, recent, history.since_unification(workbook, recent)
+
+
+def test_since_unification_joins_the_two_sources_in_1995():
+    workbook, recent, f = since_1861()
+    assert (f.index[0], f.index[-1], len(f)) == (1861, 2024, 164)
+    for column in ("debt", "primary_balance", "interest", "real_growth", "inflation"):
+        pd.testing.assert_series_equal(f.loc[:1994, column], workbook.loc[:1994, column], check_exact=True)
+        pd.testing.assert_series_equal(f.loc[1995:, column], recent[column], check_exact=True)
+    # Eurostat's growth rates start in 1996: those of 1995 come from the workbook
+    late = recent.copy()
+    late.loc[1995, ["real_growth", "nominal_growth", "inflation", "effective_rate"]] = np.nan
+    g = history.since_unification(workbook, late)
+    assert g.loc[1995, "real_growth"] == workbook.loc[1995, "real_growth"] and g.loc[1996:].equals(f.loc[1996:].assign(
+        gdp_per_head=g.loc[1996:, "gdp_per_head"]))
+    assert not g.loc[1862:].isna().any().any()
+    # GDP per head follows the joined growth rates from the level of the first year
+    start = workbook["real_gdp"].iloc[0]
+    level = 1000 * start * (1 + f["real_growth"].iloc[1:]).prod() / workbook["population"].iloc[-1]
+    assert f["gdp_per_head"].iloc[-1] == pytest.approx(level, rel=1e-12)
+    assert f["gdp_per_head"].iloc[0] == pytest.approx(1000 * start / workbook["population"].iloc[0])
+
+
+def test_turning_points_alternate_and_ignore_small_moves():
+    s = pd.Series([1.0, 1.5, 1.4, 2.0, 1.0, 1.1, 0.8, 1.7, 1.6], range(2000, 2009))
+    assert history.turning_points(s, 0.5) == [2000, 2003, 2006, 2007]
+    assert history.turning_points(s, 0.05) == [2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008]
+    assert history.turning_points(s, 5.0) == []                                                   # no move of that size
+    assert history.turning_points(-s, 0.5) == [2000, 2003, 2006, 2007]                            # peaks and troughs swap
+    flat = pd.Series([1.0, 2.0, 2.0, 1.0], range(2000, 2004))
+    assert history.turning_points(flat, 0.5) == [2000, 2002, 2003]                                # last year of a flat peak
+    rng = np.random.default_rng(1)
+    for _ in range(50):
+        walk = pd.Series(np.cumsum(rng.standard_normal(80)), range(80))
+        points = history.turning_points(walk, 3.0)
+        moves = np.diff(walk[points])
+        assert (np.abs(moves[:-1]) >= 3.0).all() and (np.sign(moves[1:]) == -np.sign(moves[:-1])).all()
+        for a, b in zip(points, points[1:]):                                                      # nothing beyond the extremes
+            assert walk.loc[a:b].between(*sorted((walk[a], walk[b]))).all()
+
+
+def test_phases_cover_the_series_and_their_contributions_add_up():
+    *_, f = since_1861()
+    table = history.phases(f["debt"])
+    assert (table["from"].to_numpy()[1:] == table["to"].to_numpy()[:-1]).all() and (table["change"].abs() >= 0.15).all()
+    assert list(table.index) == [f"{a}-{b}" for a, b in zip(table["from"], table["to"])]
+    np.testing.assert_allclose(table["change per year"] * (table["to"] - table["from"]), table["change"])
+    parts = history.phase_contributions(f, table)
+    np.testing.assert_allclose(parts["change in debt"], 100 * table["change"], atol=1e-10)
+    np.testing.assert_allclose(parts[["primary deficit", "snowball", "stock-flow adjustment"]].sum(axis=1), parts["change in debt"], atol=1e-10)
+    drivers = history.fall_drivers(parts[table["change"] < 0])
+    for label, driver in drivers.items():
+        assert parts.loc[label, driver] < 0 and parts.loc[label, driver] == parts.loc[
+            label, ["primary deficit", "snowball", "stock-flow adjustment"]].min()

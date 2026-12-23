@@ -7,10 +7,12 @@ import pandas as pd
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
-from .figstyle import DASH, DASHED, DOTTED, NOTEBOOK, blend
+from .figstyle import DASH, DASHED, DOTTED, NOTEBOOK, blend, signed
 
 COMPONENTS = {"primary deficit": "Primary deficit", "interest": "Interest", "real growth": "Real growth",
               "inflation": "Inflation", "stock-flow adjustment": "Stock-flow adjustment"}
+FALL_DRIVERS = {"primary deficit": "Primary surpluses", "snowball": "Growth and inflation, net of interest",
+                "stock-flow adjustment": "Operations outside the budget"}
 SPREAD_EVENTS = {2012: "Euro-area crisis", 2018: "Budget dispute"}      # years labelled in the spread charts
 
 
@@ -44,6 +46,42 @@ def contribution_key(colors: dict, net: str, names: dict = COMPONENTS, t: dict =
     """Key entries of `contributions`: a patch per component and the diamond of the net effect."""
     return [*(Patch(facecolor=color, edgecolor="none", label=names.get(name, name)) for name, color in colors.items()),
             Line2D([], [], marker="D", ls="none", ms=7, color=t["ink"], mec=t["surface"], mew=1.2, label=net)]
+
+
+def driver_colors(t: dict = NOTEBOOK) -> dict:
+    """Bands for the results of `history.fall_drivers`, in light steps of the colours of the components."""
+    c = component_colors(t)
+    return {"primary deficit": blend(c["primary deficit"], t["surface"], 0.32), "snowball": blend(c["real growth"], t["surface"], 0.30),
+            "stock-flow adjustment": blend(c["stock-flow adjustment"], t["surface"], 0.38)}
+
+
+def debt_falls(ax, debt: pd.Series, falls: pd.DataFrame, drivers: pd.Series, marks=(), t: dict = NOTEBOOK) -> None:
+    """Debt ratio (percent of GDP) with a band for each fall, in the colour of its driver, and the points lost above it.
+
+    `debt` is a fraction of GDP, `falls` has the rows of `history.phases` to mark, `drivers` comes from
+    `history.fall_drivers` and `marks` lists the years to label, above the line at a peak and below it at a trough.
+    """
+    colors, level = driver_colors(t), 100 * debt
+    previous, row = -np.inf, 0
+    for label, start, end, change in falls[["from", "to", "change"]].itertuples():
+        ax.axvspan(start, end, color=colors[drivers[label]], lw=0, zorder=0)
+        middle = (start + end) / 2
+        row = 1 - row if middle - previous < 0.04 * len(debt) else 0             # two rows where the bands are close
+        ax.annotate(signed(100 * change, 0), (middle, 1), xycoords=("data", "axes fraction"), xytext=(0, -3 - 12 * row),
+                    textcoords="offset points", ha="center", va="top", fontsize=8.5, color=t["ink2"])
+        previous = middle
+    ax.plot(level, color=t["ink"], lw=2.0, zorder=4)
+    for year in marks:
+        peak = level[year] >= level.loc[year - 3:year + 3].max() or level[year] < 0.15 * level.max()       # room below
+        ax.plot([year], [level[year]], "o", ms=5.5, color=t["ink"], mec=t["surface"], mew=1.6, zorder=6)
+        ax.annotate(f"{year}\n{level[year] + 1e-9:.0f}%", (year, level[year]), xytext=(0, 7 if peak else -8), textcoords="offset points",
+                    ha="center", va="bottom" if peak else "top", fontsize=8.5, color=t["ink2"], linespacing=1.15)
+
+
+def debt_falls_key(drivers: pd.Series, t: dict = NOTEBOOK) -> list:
+    """Key entries of `debt_falls`: a band for each driver found in the data."""
+    return [Patch(facecolor=color, edgecolor="none", label=FALL_DRIVERS[name])
+            for name, color in driver_colors(t).items() if name in set(drivers)]
 
 
 def _bands(t: dict) -> tuple:
